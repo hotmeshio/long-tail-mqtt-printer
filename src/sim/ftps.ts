@@ -1,8 +1,8 @@
 /**
  * The simulated printer's storage, as a printer serves it: implicit FTPS on
  * port 990, user bblp with the access code, passive mode with the data channel
- * over TLS. It answers the commands `files.ts` sends and keeps what each STOR
- * delivered (its name, size and sha256), not the bytes.
+ * over TLS. It answers the commands `files.ts` sends, keeps what each STOR
+ * delivered (its name, size and sha256, not the bytes), and forgets a file on DELE.
  */
 
 import { createHash } from 'crypto';
@@ -25,7 +25,7 @@ export interface FtpsOptions {
   port?: number;
 }
 
-/** One control session: log in, then any number of PASV and STOR pairs. */
+/** One control session: log in, then any number of PASV and STOR pairs, and DELE. */
 class Session {
   private user = '';
   private loggedIn = false;
@@ -78,6 +78,8 @@ class Session {
         return this.say(227, `Entering Passive Mode (${await this.passive()})`);
       case 'STOR':
         return this.store(arg);
+      case 'DELE':
+        return this.remove(arg);
       default:
         return this.say(502, `${verb} not implemented`);
     }
@@ -95,6 +97,12 @@ class Session {
       const host = (this.socket.localAddress ?? '127.0.0.1').replace(/^::ffff:/, '').split('.');
       resolve([...(host.length === 4 ? host : ['127', '0', '0', '1']), Math.floor(port / 256), port % 256].join(','));
     }));
+  }
+
+  private remove(path: string): void {
+    const name = path.split('/').pop()!;
+    if (!this.stored.delete(name)) return this.say(550, `${name}: no such file`);
+    this.say(250, `${name} deleted`);
   }
 
   private async store(path: string): Promise<void> {

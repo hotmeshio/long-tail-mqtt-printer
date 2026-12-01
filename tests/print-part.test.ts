@@ -16,26 +16,27 @@ const printer = Machines.machineById(line, 'p1s-01');
 const input: PrintPartInput = {
   siteId: line.siteId, lineId: line.lineId, printer: 'p1s-01',
   printerRole: Machines.machineRole(printer), unloadRole: Machines.exitRole(line), servicingRole: Machines.operatorRole(line),
-  printKey: 'P1', file: { url: 'file:///sdcard/cache/P1.gcode.3mf', sha256: 'abc' }, recipe: { ...PRINT_RECIPE },
+  printKey: 'P1', source: 'boat/benchy-p1s-0.8-tpu.gcode.3mf', recipe: { ...PRINT_RECIPE },
 };
+const file = { url: 'file:///sdcard/cache/P1.gcode.3mf', sha256: 'abc' };
 
 const asGateway = (row: { role: string; type: string; metadata: Record<string, unknown> }) => Machines.standardRows.toHandoff({ id: 'row-1', ...row });
 
 describe('printPart rows', () => {
   it('parks the print on the role the line declares for the printer', () => {
-    expect(printRow(input, 1).role).toBe('line-print');
-    expect(printRow(input, 1).role).toBe(Machines.machineRole(printer));
+    expect(printRow(input, file, 1).role).toBe('line-print');
+    expect(printRow(input, file, 1).role).toBe(Machines.machineRole(printer));
   });
 
   it('reads as a handoff into the printer, with the file the printer needs', () => {
-    expect(asGateway(printRow(input, 1))).toMatchObject({
+    expect(asGateway(printRow(input, file, 1))).toMatchObject({
       siteId: 'site-1', lineId: 'print-1', toMachine: 'p1s-01', fromMachine: null, jobId: 'P1-p1s-01',
-      units: [{ unitId: 'U-P1', carrierId: 'PLATE-P1' }], artifactUrl: input.file.url, artifactSha256: 'abc',
+      units: [{ unitId: 'U-P1', carrierId: 'PLATE-P1' }], artifactUrl: file.url, artifactSha256: 'abc',
     });
   });
 
   it('names a new job on a retry, so nothing meant for the last attempt reaches the printer', () => {
-    expect(asGateway(printRow(input, 2))?.jobId).toBe('P1-p1s-01-a2');
+    expect(asGateway(printRow(input, file, 2))?.jobId).toBe('P1-p1s-01-a2');
   });
 
   it('hands the printed part to the unload role, from the printer that printed it', () => {
@@ -45,7 +46,7 @@ describe('printPart rows', () => {
   });
 
   it('is no handoff for a row missing its line or units', () => {
-    const row = printRow(input, 1);
+    const row = printRow(input, file, 1);
     expect(Machines.standardRows.toHandoff({ id: 'row-1', ...row, metadata: { ...row.metadata, units: [] } })).toBeNull();
   });
 });

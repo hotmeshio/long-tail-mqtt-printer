@@ -1,30 +1,55 @@
 /**
- * printPart: print one file on one printer, then a person unloads the part.
+ * printPart: push a file onto a printer, print it, clear it, and have a
+ * person unload the part.
  *
- * The workflow never speaks MQTT. It parks two escalation rows and waits on
- * each, the same way it would wait on a person:
+ *   1. Push    an activity uploads the file over FTPS       the bytes, once
+ *   2. Print   a row on the printer's role                   a path, over MQTT
+ *   3. Clear   an activity deletes the file over FTPS        the bytes, gone
+ *   4. Unload  a row on the unload role                      a person
  *
- *   1. A handoff row on the printer's role. Long Tail's gateway for the line
- *      sees it, sends the printer a print request through the codec, claims
- *      the row as the printer's bot account, notes the print's progress on
- *      it, and resolves it when the printer reports FINISH.
- *   2. A handoff row on the unload role. A person resolves it on the
- *      dashboard once the part is off the plate.
+ * The workflow never speaks MQTT or FTPS. Steps 1 and 3 are activities;
+ * steps 2 and 4 are escalation rows it waits on, as it would wait on a
+ * person. Long Tail's gateway sees the print row, sends the printer a print
+ * request through the codec, claims the row as the printer's bot account,
+ * notes the print's progress on it, and resolves it when the printer
+ * reports FINISH.
  *
- * A print that ends any other way parks a decision row on the servicing
- * role: retry the print, take the part off by hand, or scrap it.
+ * A push that keeps failing, or a print that ends any other way, parks a
+ * decision row on the servicing role. The activities return their failure
+ * as a value once their retries run out (`throwOnError: false`), so every
+ * outcome is a branch, never a catch.
  */
 
+import { Durable } from '@hotmeshio/hotmesh';
 import { Machines, conditional, conditionalAccumulator, type LTEnvelope } from '@hotmeshio/long-tail';
+
+import * as activities from './activities';
+import type { PushedFile } from './activities';
 
 export const PRINT_PART_WORKFLOW = 'printPart';
 
 const { DECISION, HANDOFF_ERROR, ROW_TYPE, handoffDecisions, signalKeys } = Machines;
-type HandoffErrorCode = Machines.HandoffErrorCode;
+type Decision = Machines.Decision;
 type OperatorResolution = Machines.OperatorResolution;
 
-/** The two hops a print takes: line entry to the printer, the printer to the person who unloads it. */
-const HOP = { PRINT: 0, UNLOAD: 1, MANUAL: 2 } as const;
+const { pushFile, clearFile } = Durable.workflow.proxyActivities<typeof activities>({
+  activities,
+  retry: { maximumAttempts: 3, initialInterval: '2s', backoffCoefficient: 2, maximumInterval: '30s', throwOnError: false },
+});
+
+/** What an activity returns, instead of throwing, once its retries run out. */
+interface ActivityFailure {
+  message: string;
+  code: number;
+}
+
+const failed = (result: unknown): result is ActivityFailure =>
+  !!result && typeof result === 'object' && typeof (result as ActivityFailure).code === 'number' && typeof (result as ActivityFailure).message === 'string';
+
+/** The steps that wait on a row or a decision, numbered for their signal keys. */
+const STEP = { PRINT: 0, UNLOAD: 1, MANUAL: 2, PUSH: 3 } as const;
+const PUSH_FAILED = 'push-failed';
+const PUSH_DECISIONS: Decision[] = [DECISION.RETRY, DECISION.SCRAP];
 const PRIORITY = 2;
 const DECISION_PRIORITY = 1;
 const DEFAULT_PRINT_TIMEOUT = '6h';
@@ -40,32 +65,33 @@ export interface PrintPartInput {
   printerRole: string;
   /** People who take the part off the plate. */
   unloadRole: string;
-  /** People who decide a print that did not finish. */
+  /** People who decide a push or a print that did not finish. */
   servicingRole: string;
-  /** Names this print in every job id and signal key. */
+  /** Names this print in every job id, signal key and file name. */
   printKey: string;
-  /** The file, already on the printer's storage, and its hash. */
-  file: { url: string; sha256: string };
+  /** The print file, as a path the worker can read. */
+  source: string;
   recipe: { id: string; version: string };
   /** How long the print row waits for the printer before a person is asked. */
   printTimeout?: string;
 }
 
-interface PrintOutcome {
+interface Outcome {
   received: boolean;
-  errorCode?: HandoffErrorCode;
+  errorCode?: string;
   detail?: string;
 }
 
 const unitOf = (input: PrintPartInput) => ({ unitId: `U-${input.printKey}`, carrierId: `PLATE-${input.printKey}` });
 const printJobId = (input: PrintPartInput, attempt: number) => `${input.printKey}-${input.printer}${attempt > 1 ? `-a${attempt}` : ''}`;
+const fileName = (input: PrintPartInput) => `${input.printKey}.gcode.3mf`;
 
 /**
  * The print row. Three things make it the printer's to resolve: its type is
  * `handoff` with these facets, it is parked on the role the line declares for
  * `toMachine`, and `siteId`/`lineId` name the line the gateway leads.
  */
-export function printRow(input: PrintPartInput, attempt: number) {
+export function printRow(input: PrintPartInput, file: Pick<PushedFile, 'url' | 'sha256'>, attempt: number) {
   const unit = unitOf(input);
   return {
     role: input.printerRole,
@@ -84,8 +110,8 @@ export function printRow(input: PrintPartInput, attempt: number) {
       recipeId: input.recipe.id,
       recipeVersion: input.recipe.version,
       process: 'print',
-      artifactUrl: input.file.url,
-      artifactSha256: input.file.sha256,
+      artifactUrl: file.url,
+      artifactSha256: file.sha256,
       attempt,
     },
   };
@@ -119,14 +145,14 @@ export function unloadRow(input: PrintPartInput, fromPrinter: boolean, printAtte
 }
 
 /** Read a finished handoff row: the gateway's receipt, its error, a timeout, or a cancel. */
-function readOutcome(result: Record<string, any> | null): PrintOutcome {
-  if (result === null) return { received: false, errorCode: HANDOFF_ERROR.CANCELLED, detail: 'the print row was cancelled' };
+function readOutcome(result: Record<string, any> | null): Outcome {
+  if (result === null) return { received: false, errorCode: HANDOFF_ERROR.CANCELLED, detail: 'the row was cancelled' };
   if (result.received === true) return { received: true };
   if (result.$trigger === 'timeout') return { received: false, errorCode: HANDOFF_ERROR.HANDOFF_TIMEOUT, detail: 'the printer did not finish before the timeout' };
   return { received: false, errorCode: result.errorCode, detail: result.detail ?? result.reason ?? undefined };
 }
 
-async function handoff(signalKey: string, row: ReturnType<typeof printRow> | ReturnType<typeof unloadRow>, timeout?: string): Promise<PrintOutcome> {
+async function handoff(signalKey: string, row: ReturnType<typeof printRow> | ReturnType<typeof unloadRow>, timeout?: string): Promise<Outcome> {
   const result = await conditionalAccumulator(signalKey, {
     ...row,
     metadata: row.metadata as Record<string, unknown>,
@@ -138,19 +164,21 @@ async function handoff(signalKey: string, row: ReturnType<typeof printRow> | Ret
   return readOutcome(result as Record<string, any> | null);
 }
 
-/** Ask the servicing role until it picks one of the decisions this failure allows. */
-async function askServicing(input: PrintPartInput, attempt: number, outcome: PrintOutcome): Promise<OperatorResolution> {
-  const decisions = handoffDecisions(outcome.errorCode);
+/** Ask the servicing role until it picks one of `decisions`. */
+async function askServicing(input: PrintPartInput, step: number, attempt: number, outcome: Outcome, decisions: Decision[], what: string): Promise<OperatorResolution> {
   let refused = '';
   for (let round = 1; ; round++) {
-    const answer = await conditional<OperatorResolution>(signalKeys.handoffError(input.printKey, HOP.PRINT, attempt, round), {
+    const answer = await conditional<OperatorResolution>(signalKeys.handoffError(input.printKey, step, attempt, round), {
       role: input.servicingRole,
       type: ROW_TYPE.HANDOFF_ERROR,
       subtype: outcome.errorCode,
-      description: `${refused}The print on ${input.printer} stopped: ${outcome.errorCode}. ${outcome.detail ?? ''} Choose ${decisions.join(', ')}.`.replace(/\s+/g, ' ').trim(),
+      description: `${refused}${what} on ${input.printer} stopped: ${outcome.errorCode}. ${outcome.detail ?? ''} Choose ${decisions.join(', ')}.`.replace(/\s+/g, ' ').trim(),
       priority: DECISION_PRIORITY,
       workflowType: PRINT_PART_WORKFLOW,
-      metadata: { ...printRow(input, attempt).metadata, errorCode: outcome.errorCode, detail: outcome.detail ?? null, decisions, round },
+      metadata: {
+        siteId: input.siteId, lineId: input.lineId, printer: input.printer, orderRef: input.printKey,
+        errorCode: outcome.errorCode, detail: outcome.detail ?? null, decisions, round,
+      },
       timeout: DECISION_TIMEOUT,
     });
     if (!answer) return { decision: DECISION.SCRAP, note: 'no decision before the timeout' };
@@ -159,30 +187,60 @@ async function askServicing(input: PrintPartInput, attempt: number, outcome: Pri
   }
 }
 
+/** Push the file onto the printer; when the activity's own retries run out, servicing decides. Null on scrap. */
+async function push(input: PrintPartInput, history: Record<string, unknown>[]): Promise<PushedFile | null> {
+  for (let attempt = 1; ; attempt++) {
+    const file = await pushFile({ printer: input.printer, source: input.source, name: fileName(input) });
+    if (!failed(file)) {
+      history.push({ step: 'push', attempt, url: file.url, bytes: file.bytes });
+      return file;
+    }
+    const outcome = { received: false, errorCode: PUSH_FAILED, detail: file.message };
+    history.push({ step: 'push', attempt, ...outcome });
+    const { decision } = await askServicing(input, STEP.PUSH, attempt, outcome, PUSH_DECISIONS, 'Pushing the file');
+    if (decision !== DECISION.RETRY) return null;
+  }
+}
+
+/** Clear the file from the printer. The part is unaffected either way, so a failure is recorded, not raised. */
+async function clear(input: PrintPartInput, history: Record<string, unknown>[]): Promise<void> {
+  const cleared = await clearFile({ printer: input.printer, name: fileName(input) });
+  history.push(failed(cleared) ? { step: 'clear', cleared: false, detail: cleared.message } : { step: 'clear', cleared: true });
+}
+
 export async function printPart(envelope: LTEnvelope): Promise<any> {
   const input = envelope.data as PrintPartInput;
   const history: Record<string, unknown>[] = [];
+  const end = (status: string, extra: Record<string, unknown> = {}) =>
+    ({ type: 'return' as const, data: { status, printer: input.printer, ...extra, history } });
+
+  // 1. Push: the file onto the printer, over FTPS, before any row exists
+  const file = await push(input, history);
+  if (!file) return end('scrapped');
 
   for (let attempt = 1; ; attempt++) {
-    // 1. The print: a row on the printer's role, resolved by the printer
-    const printed = await handoff(signalKeys.handoff(input.printKey, HOP.PRINT, attempt), printRow(input, attempt), input.printTimeout ?? DEFAULT_PRINT_TIMEOUT);
+    // 2. Print: a row on the printer's role, resolved by the printer over MQTT
+    const printed = await handoff(signalKeys.handoff(input.printKey, STEP.PRINT, attempt), printRow(input, file, attempt), input.printTimeout ?? DEFAULT_PRINT_TIMEOUT);
     history.push({ step: 'print', attempt, ...printed });
 
     if (printed.received) {
-      // 2. The unload: a row on the unload role, resolved by a person
-      const unloaded = await handoff(signalKeys.handoff(input.printKey, HOP.UNLOAD, 1), unloadRow(input, true, attempt));
+      // 3. Clear: the printer is done with the file
+      await clear(input, history);
+      // 4. Unload: a row on the unload role, resolved by a person
+      const unloaded = await handoff(signalKeys.handoff(input.printKey, STEP.UNLOAD, 1), unloadRow(input, true, attempt));
       history.push({ step: 'unload', ...unloaded });
-      return { type: 'return' as const, data: { status: 'complete', printer: input.printer, history } };
+      return end('complete');
     }
 
-    // 3. The print did not finish: a person decides
-    const { decision, note } = await askServicing(input, attempt, printed);
+    // The print did not finish: a person decides
+    const { decision, note } = await askServicing(input, STEP.PRINT, attempt, printed, handoffDecisions(printed.errorCode as Machines.HandoffErrorCode), 'The print');
     history.push({ step: 'decision', attempt, decision, note: note ?? null });
     if (decision === DECISION.RETRY) continue;
+    await clear(input, history);
     if (decision === DECISION.MANUAL) {
-      const manual = await handoff(signalKeys.handoff(input.printKey, HOP.MANUAL, 1), unloadRow(input, false, attempt));
-      return { type: 'return' as const, data: { status: 'manual', printer: input.printer, received: manual.received, note, history } };
+      const manual = await handoff(signalKeys.handoff(input.printKey, STEP.MANUAL, 1), unloadRow(input, false, attempt));
+      return end('manual', { received: manual.received, note });
     }
-    return { type: 'return' as const, data: { status: 'scrapped', printer: input.printer, note, history } };
+    return end('scrapped', { note });
   }
 }

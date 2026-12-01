@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { prepareSimBroker } from '../../src/sim/broker';
 import { startFtps, type StoredFile } from '../../src/sim/ftps';
-import { stageFile } from '../../src/printer/files';
+import { deleteFile, uploadFile } from '../../src/printer/files';
 import { SERIAL } from '../fixtures/reports';
 
 // The client dials the printer's FTPS port; tests serve it on one that needs no privilege.
@@ -51,15 +51,24 @@ describe('simulated printer storage (FTPS)', () => {
     const file = join(dir, 'part.gcode.3mf');
     const bytes = Buffer.alloc(300_000, 7);
     writeFileSync(file, bytes);
-    const url = await stageFile({ host: '127.0.0.1', code: 'sim-code' }, file, 'R1.gcode.3mf');
+    const url = await uploadFile({ host: '127.0.0.1', code: 'sim-code' }, file, 'R1.gcode.3mf');
     expect(url).toBe('file:///sdcard/cache/R1.gcode.3mf');
     expect(stored.get('R1.gcode.3mf')).toMatchObject({ bytes: 300_000, sha256: createHash('sha256').update(bytes).digest('hex') });
+  });
+
+  it('deletes a file from the cache, and counts one already gone as deleted', async () => {
+    const file = join(dir, 'done.gcode.3mf');
+    writeFileSync(file, 'x');
+    await uploadFile({ host: '127.0.0.1', code: 'sim-code' }, file, 'R3.gcode.3mf');
+    await deleteFile({ host: '127.0.0.1', code: 'sim-code' }, 'R3.gcode.3mf');
+    expect(stored.has('R3.gcode.3mf')).toBe(false);
+    await expect(deleteFile({ host: '127.0.0.1', code: 'sim-code' }, 'R3.gcode.3mf')).resolves.toBeUndefined();
   });
 
   it('refuses a wrong access code', async () => {
     const file = join(dir, 'other.gcode.3mf');
     writeFileSync(file, 'x');
-    await expect(stageFile({ host: '127.0.0.1', code: 'wrong' }, file, 'R2.gcode.3mf')).rejects.toThrow(/530/);
+    await expect(uploadFile({ host: '127.0.0.1', code: 'wrong' }, file, 'R2.gcode.3mf')).rejects.toThrow(/530/);
   });
 
   it('answers commands before login with 530', async () => {
