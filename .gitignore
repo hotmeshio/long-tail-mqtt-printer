@@ -1,0 +1,10 @@
+node_modules
+build
+.env
+.env.*
+!.env.example
+.DS_Store
+# Certificates and configuration rendered by the site setup and the simulator
+deploy/
+# Your own print files
+files/

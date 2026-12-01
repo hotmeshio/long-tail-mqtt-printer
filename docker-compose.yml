@@ -1,0 +1,160 @@
+# Long Tail, one line of Bambu printers, and everything between them.
+#
+#   printer ⇄ machine-broker (Mosquitto, bridged to the printer's own broker)
+#           → site-nats (JetStream keeps every report)
+#           → app (Long Tail: the gateway reads the reports, resolves rows,
+#                  and sends requests back through machine-broker)
+#
+# With COMPOSE_PROFILES=sim (the default in .env.example) a simulated printer
+# plays the P1S: its own broker on 8883, its storage over FTPS on 990, and
+# drills on :8092. Point .env at a real printer and drop the profile to print
+# for real.
+
+x-env-file: &env-file
+  env_file:
+    - path: .env
+      required: false
+
+x-machine-env: &machine-env
+  MACHINE_TRANSPORT: nats
+  MACHINE_TOPIC_ROOT: line/v1
+  MACHINE_SITE_NATS_URL: nats://site-nats:4222
+  MACHINE_SITE_NATS_USER: line-gateway
+  MACHINE_SITE_NATS_PASSWORD: ${MACHINE_SITE_NATS_PASSWORD:-dev_gateway_secret}
+  MACHINE_MQTT_URL: mqtts://machine-broker:8883
+  MACHINE_MQTT_PROTOCOL: "5"
+  MACHINE_MQTT_CA: /etc/site/certs/ca.pem
+  MACHINE_MQTT_CERT: /etc/site/certs/{clientId}.pem
+  MACHINE_MQTT_KEY: /etc/site/certs/{clientId}.key
+
+services:
+  app:
+    build: .
+    <<: *env-file
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      <<: *machine-env
+      PORT: "3000"
+      DATABASE_URL: postgres://postgres:password@postgres:5432/printer
+      # Note each print's start, progress and pauses on its row
+      MACHINE_LIFECYCLE: "on"
+      MACHINE_QUIET_MS: "0"
+    volumes:
+      - ./deploy/site:/etc/site:ro
+      - ./package.json:/app/package.json:ro
+      - ./src:/app/src
+      - ./scripts:/app/scripts
+      - ./boat:/app/boat
+      - ./files:/app/files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      machine-broker:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: printer
+      POSTGRES_PASSWORD: password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot: certificates, broker and site NATS configuration, a bridge per printer.
+  site:
+    build: .
+    <<: *env-file
+    command: ["npm", "run", "site"]
+    environment:
+      MACHINE_TOPIC_ROOT: line/v1
+      MACHINE_SITE_DIR: /app/deploy/site
+      MACHINE_SITE_NATS_PASSWORD: ${MACHINE_SITE_NATS_PASSWORD:-dev_gateway_secret}
+    volumes:
+      - ./deploy:/app/deploy
+    depends_on:
+      printer-sim-broker:
+        condition: service_healthy
+        required: false
+
+  site-nats:
+    image: nats:2.14-alpine
+    command: ["-c", "/etc/site/site.conf"]
+    volumes:
+      - ./deploy/site:/etc/site:ro
+      - site-js:/data
+    healthcheck:
+      test: ["CMD", "sh", "-c", "wget -q --spider 'http://localhost:8222/healthz?js-enabled-only=true' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      site:
+        condition: service_completed_successfully
+
+  machine-broker:
+    image: eclipse-mosquitto:2.0.20
+    ports:
+      - "${MACHINE_MQTT_PORT:-8883}:8883"
+    volumes:
+      - ./deploy/site/mosquitto:/mosquitto/config:ro
+      - ./deploy/site/certs:/certs:ro
+      - broker-data:/mosquitto/data
+    healthcheck:
+      test: ["CMD", "sh", "-c", "nc -z localhost 8883"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      site-nats:
+        condition: service_healthy
+
+  # The simulated printer: FTPS storage on 990 and drills on 8092 ...
+  printer-sim:
+    profiles: ["sim"]
+    build: .
+    <<: *env-file
+    command: ["npm", "run", "sim"]
+    environment:
+      BAMBU_SIM_STATION: ${BAMBU_SIM_STATION:-p1s-01}
+      BAMBU_SIM_DIR: /app/deploy/sim
+      BAMBU_SIM_PORT: "8092"
+    ports:
+      - "${BAMBU_SIM_DRILL_PORT:-8092}:8092"
+    volumes:
+      - ./deploy:/app/deploy
+      - ./src:/app/src
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(990, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # ... and its own MQTT broker on 8883, on the same address, as a real printer has.
+  printer-sim-broker:
+    profiles: ["sim"]
+    image: eclipse-mosquitto:2.0.20
+    network_mode: service:printer-sim
+    volumes:
+      - ./deploy/sim:/sim:ro
+    command: ["mosquitto", "-c", "/sim/mosquitto.conf"]
+    healthcheck:
+      test: ["CMD", "sh", "-c", "nc -z localhost 8883"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      printer-sim:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  site-js:
+  broker-data:

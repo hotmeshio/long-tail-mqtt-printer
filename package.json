@@ -1,0 +1,31 @@
+{
+  "name": "long-tail-mqtt-printer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Bambu 3D printer resolving Long Tail escalation rows over MQTT, with a simulated printer to run it without one.",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "start": "ts-node --transpile-only src/index.ts",
+    "print": "ts-node --transpile-only scripts/print.ts",
+    "wire": "ts-node --transpile-only scripts/wire.ts",
+    "site": "ts-node --transpile-only src/site/setup.ts",
+    "sim": "ts-node --transpile-only src/sim/main.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit -p tsconfig.check.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hotmeshio/hotmesh": "^0.33.1",
+    "@hotmeshio/long-tail": "^0.42.2",
+    "mqtt": "^5.16.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.33",
+    "dotenv": "^16.3.1",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.0.4",
+    "vitest": "4.1.2"
+  }
+}
