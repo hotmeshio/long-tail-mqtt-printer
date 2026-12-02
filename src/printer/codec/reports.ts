@@ -8,8 +8,9 @@
  *
  *   printer report                              line event                  on the print row
  *   acknowledgement (sequence_id, result)   →   reply accepted / refused    claimed / dispatch-refused
+ *   stg_cur names a stage (heating, ...)    →   job progress, stage         item stage:<unit>:<stage>
  *   gcode_state RUNNING or PAUSE, at first  →   job started                 item started:<unit>
- *   mc_percent changes                      →   job progress                items at 25, 50, 75
+ *   mc_percent changes                      →   job progress, percent       items at 25, 50, 75
  *   gcode_state FINISH                      →   job arrived, job finished   resolved: received
  *   gcode_state FAILED                      →   job withdrawn               resolved: withdrawn
  *   back to IDLE before FINISH              →   job withdrawn               resolved: withdrawn
@@ -27,7 +28,7 @@ import { Machines, type MachineIdent } from '@hotmeshio/long-tail';
 
 import { CANCEL_CODES, describeError } from './catalog';
 import {
-  ACK_SUCCESS, PHASE, PRINTER_COMMAND, PROGRESS_FIELDS, errorCode, isFullReport, jobOf, phaseOf, subtaskName,
+  ACK_SUCCESS, PHASE, PRINTER_COMMAND, PROGRESS_FIELDS, errorCode, isFullReport, jobOf, phaseOf, stageOf, subtaskName,
   type Phase, type PrinterReport,
 } from './protocol';
 import type { PrinterState } from './state';
@@ -121,7 +122,7 @@ export function reportReader(root: string) {
     if (key !== s.job) {
       // The last print's progress stays in the merged report until the printer reports this one's.
       if (s.job !== undefined) for (const f of PROGRESS_FIELDS) if (!(f in print)) delete s.report[f];
-      Object.assign(s, { fresh: s.job === undefined ? undefined : key, job: key, phase: undefined, percent: undefined, cancelled: false });
+      Object.assign(s, { fresh: s.job === undefined ? undefined : key, job: key, phase: undefined, percent: undefined, stage: undefined, cancelled: false });
     }
     const phase = phaseOf(s.report);
     const working = WORKING.includes(phase);
@@ -144,6 +145,11 @@ export function reportReader(root: string) {
       // Back to idle with no finish: the print never ran to its end (a failed bed leveling, say).
       if (phase === PHASE.IDLE && s.phase && WORKING.includes(s.phase)) out.push(jobEvent(ident, current, JOB_EVENT.WITHDRAWN, { reason: s.error?.code ?? DID_NOT_PRINT }));
       s.phase = phase;
+    }
+    const stage = stageOf(s.report);
+    if (working && stage && stage !== s.stage) {
+      s.stage = stage;
+      out.push(jobEvent(ident, current, JOB_EVENT.PROGRESS, { stage }));
     }
     const percent = s.report.mc_percent;
     if ((phase === PHASE.PRINTING || phase === PHASE.PAUSED) && typeof percent === 'number' && percent !== s.percent) {

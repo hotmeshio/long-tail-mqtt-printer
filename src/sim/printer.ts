@@ -1,6 +1,7 @@
 /**
  * A simulated Bambu printer: it answers `pushall` with a full report, acks or
- * refuses `project_file`, runs a print in `steps` ticks to FINISH, and obeys
+ * refuses `project_file`, heats and levels for a few ticks (`stg_cur`), runs
+ * a print in `steps` ticks to FINISH, and obeys
  * pause, resume and stop. Between full reports it sends only what changed, as
  * a real printer does. The link carries its reports out; requests come in
  * through `receive`. Drills play the physical world: hold the print at a
@@ -14,6 +15,8 @@ const RUNOUT = 134184977;
 /** `err_code` for a print the printer refuses while busy. */
 const BUSY_CODE = 84033544;
 const BUSY_STATES = ['PREPARE', 'RUNNING', 'PAUSE'];
+/** `stg_cur` before the first layer: heatbed preheating, auto bed leveling, heating hotend. */
+const PREP_STAGES = [2, 1, 7];
 
 export interface PrinterLink {
   /** Send one message on the printer's report topic. */
@@ -115,10 +118,12 @@ export class SimPrinter {
     const minutesLeft = (ticks: number) => Math.ceil((ticks * tickMs) / 60_000);
     // As a real printer does: the new job is named first, while the state still shows the last job's end.
     this.change({ subtask_name: p.subtask_name });
-    this.change({ gcode_state: 'RUNNING', stg_cur: 2, mc_percent: 0, mc_remaining_time: minutesLeft(steps), layer_num: 0, total_layer_num: steps, print_error: 0 });
+    const prep = PREP_STAGES.filter((stage) => stage !== 1 || p.bed_levelling !== false);
+    this.change({ gcode_state: 'RUNNING', stg_cur: prep.shift(), mc_percent: 0, mc_remaining_time: minutesLeft(steps), layer_num: 0, total_layer_num: steps, print_error: 0 });
     let tick = 0;
     this.timer = setInterval(() => {
       if (this.report.gcode_state !== 'RUNNING') return;
+      if (prep.length) return this.change({ stg_cur: prep.shift() });
       const next = Math.min(100, Math.round(((tick + 1) / steps) * 100));
       if (this.holdAt !== undefined && next > this.holdAt) return;
       tick += 1;

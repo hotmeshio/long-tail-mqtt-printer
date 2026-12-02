@@ -17,6 +17,8 @@ export interface PrinterState {
   phase?: Phase;
   started?: string;
   percent?: number;
+  /** The last named stage reported for this print. */
+  stage?: string;
   error?: { code: string; raisedAt: string };
   /** The snapshot command a full report answers. */
   asked?: string;

@@ -37,8 +37,10 @@ services:
       <<: *machine-env
       PORT: "3000"
       DATABASE_URL: postgres://postgres:password@postgres:5432/printer
-      # Note each print's start, progress and pauses on its row
+      # Note each print's stages, start, progress and pauses on its row as items
       MACHINE_LIFECYCLE: "on"
+      # One progress item each time the print crosses another 25 percent
+      MACHINE_PROGRESS_STEP: "25"
       MACHINE_QUIET_MS: "0"
     volumes:
       - ./deploy/site:/etc/site:ro

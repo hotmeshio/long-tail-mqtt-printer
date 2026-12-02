@@ -9,8 +9,9 @@
  *
  * 1. Start printPart with the file. The workflow pushes the file onto the
  *    printer over FTPS, then parks the print row.
- * 2. Print each row of the run, and the items on it, as they change, until
- *    the workflow ends. The unload row waits for a person on the dashboard.
+ * 2. Print each change to the run's rows as the verb behind it (created,
+ *    claimed, item, resolved) until the workflow ends. The unload row waits
+ *    for a person on the dashboard.
  * 3. Print the workflow's steps: push, print, clear, unload.
  *
  * Env: BASE_URL (http://localhost:3000), LT_USERNAME and LT_PASSWORD, and the
@@ -59,26 +60,51 @@ async function holderName(userId: string): Promise<string> {
   return names.get(userId)!;
 }
 
-/** One line per row: its type and role, status, who holds it, and its items. */
-async function look(printKey: string, workflowId: string, shown: Map<string, string>): Promise<unknown> {
+interface Seen {
+  status: string;
+  holder: string;
+  items: Set<string>;
+}
+
+/** The resolver payload as the list returns it, without the collection the accumulator adds. */
+function resolution(row: Record<string, any>): string {
+  let payload = row.resolver_payload;
+  if (typeof payload === 'string') try { payload = JSON.parse(payload); } catch { /* shown as stored */ }
+  if (!payload || typeof payload !== 'object') return '';
+  const { $accumulated, $trigger, ...rest } = payload;
+  return JSON.stringify(rest);
+}
+
+/**
+ * One line per change to a row, named by the verb behind it: created, claimed,
+ * an item added, resolved. The same verbs a person performs on the dashboard.
+ */
+async function look(printKey: string, workflowId: string, seen: Map<string, Seen>): Promise<unknown> {
   const facets = encodeURIComponent(JSON.stringify({ orderRef: printKey }));
   const { escalations } = await api('GET', `/escalations?facets=${facets}&limit=20&sort_by=created_at&order=asc`);
   for (const row of escalations) {
+    const id = row.id.slice(0, 8);
     const { items = [] } = row.type === Machines.ROW_TYPE.HANDOFF ? await api('GET', `/escalations/${row.id}/items`) : {};
-    const holder = row.assigned_to ? ` claimed by ${await holderName(row.assigned_to)}` : '';
-    const view = `${row.type} on ${row.role}: ${row.status}${holder} [${items.map((i: any) => i.itemKey).join(', ')}]`;
-    if (shown.get(row.id) !== view) say(`${row.id.slice(0, 8)} ${view}`);
-    shown.set(row.id, view);
+    const holder = row.assigned_to ? await holderName(row.assigned_to) : '';
+    let before = seen.get(row.id);
+    if (!before) {
+      say(`${id} created   ${row.type} on ${row.role}`);
+      seen.set(row.id, (before = { status: 'pending', holder: '', items: new Set() }));
+    }
+    if (holder && holder !== before.holder) say(`${id} claimed   by ${holder}`);
+    for (const { itemKey } of items) if (!before.items.has(itemKey)) say(`${id} item      ${itemKey}`);
+    if (row.status !== before.status) say(`${id} ${row.status.padEnd(9)} ${row.status === 'resolved' ? resolution(row) : ''}`.trimEnd());
+    seen.set(row.id, { status: row.status, holder, items: new Set(items.map((i: any) => i.itemKey)) });
   }
   const resp = await api('GET', `/workflows/${workflowId}/result`).catch(() => null);
   return resp?.result?.data?.status ? resp.result.data : null;
 }
 
 async function follow(printKey: string, workflowId: string): Promise<unknown> {
-  const shown = new Map<string, string>();
+  const seen = new Map<string, Seen>();
   for (;;) {
     try {
-      const result = await look(printKey, workflowId, shown);
+      const result = await look(printKey, workflowId, seen);
       if (result) return result;
     } catch (err) {
       say(`(could not read the run: ${(err as Error).message}; trying again)`);

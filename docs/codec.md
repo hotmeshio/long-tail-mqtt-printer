@@ -12,7 +12,8 @@ A form schema is JSON that says what a person sees and what they must fill in. T
 | Shows the row as | Fields on the dashboard | A request on MQTT: `print.project_file` |
 | Names what it needs | `required: ['received']` | The row's file: `artifactUrl`, `artifactSha256` (`requireArtifact` on the machine) |
 | The actor answers with | A submission | Reports: `gcode_state`, `mc_percent`, `print_error` |
-| The answer becomes | The resolver payload | Events: `started`, `progress`, `arrived` → items and `{ received: true }` |
+| The answer becomes | The resolver payload | Events: `started`, `progress`, `arrived` → a claim, items and `{ received: true }` |
+| Works the row with | Claim, items, submit | Claim, items, resolve, as the printer's bot account |
 | Explains problems with | Field help and pattern errors | The error catalog: "The external spool ran out of filament." |
 | Rejects bad input with | A 422 | A contract violation, under a strict codec |
 | Never knows about | The workflow that parked the row | The workflow that parked the row |
@@ -111,12 +112,15 @@ The print request, field by field:
 |---|---|---|
 | An acknowledgement with `result: success` | `reply accepted` | Claimed by the printer's bot account |
 | An acknowledgement with an `err_code` | `reply refused` | Resolved `dispatch-refused` |
+| `stg_cur` names a stage: heating, leveling, … | `job progress` with `stage` | Item `stage:<unit>:<stage>` |
 | `gcode_state` RUNNING or PAUSE, the first time | `job started` | Item `started:<unit>` |
-| `mc_percent` changes | `job progress` | Items at 25, 50 and 75 |
+| `mc_percent` changes | `job progress` with `percent` | Items at 25, 50 and 75 |
 | `gcode_state` FINISH | `job arrived`, `job finished` | Resolved `{ received: true }` |
 | `gcode_state` FAILED, or back to IDLE before FINISH | `job withdrawn` | Resolved `withdrawn` |
 | `print_error` set, then back to 0 | `alarm raised`, `alarm cleared` | Items `paused:…`, `resumed:…`, and a `line-alarm` row |
 | A full report, answering `pushall` | `snapshot` | The gateway's view of the printer |
+
+Claimed, items, resolved: these are the verbs a person performs on the same row, and [lifecycle.md](lifecycle.md) follows one print through them.
 
 Two keys tie everything together, and neither needs the codec to know about rows: `sequence_id` ties an acknowledgement to a command, and `subtask_name` ties a report to a print. The codec stays a function of messages; the gateway owns the rows.
 

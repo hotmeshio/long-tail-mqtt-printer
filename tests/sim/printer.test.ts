@@ -38,6 +38,18 @@ describe('simulated printer', () => {
     expect(printer.state).toMatchObject({ mc_percent: 100, layer_num: 4, total_layer_num: 4 });
   });
 
+  it('heats and levels before the first layer, and skips leveling when the request turns it off', async () => {
+    const stages = () => prints().map((p) => p.stg_cur).filter((n) => n !== undefined);
+    make();
+    start();
+    await until(() => printer.state.gcode_state === 'FINISH');
+    expect(stages().slice(0, 4)).toEqual([2, 1, 7, 0]);
+    make();
+    printer.receive({ print: { command: 'project_file', sequence_id: '9', subtask_name: 'R2-p1s-01~U-2', url: 'file:///sdcard/cache/R2.gcode.3mf', bed_levelling: false } });
+    await until(() => printer.state.gcode_state === 'FINISH');
+    expect(stages().slice(0, 3)).toEqual([2, 7, 0]);
+  });
+
   it('refuses a print while busy, with the busy error code', () => {
     make().occupy();
     start('8');

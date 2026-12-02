@@ -9,9 +9,10 @@ Long Tail parks work as rows, and every actor needs a translation between the ro
 | Shows the row as | Fields on the dashboard | `print.project_file` on MQTT |
 | The actor answers with | A submission | Reports: `gcode_state`, `mc_percent`, `print_error` |
 | The answer becomes | The resolver payload | `started`, `progress`, `arrived` → items and `{ received: true }` |
+| Works the row with | Claim, items, submit | Claim, items, resolve |
 | Explains problems with | Field help | The error catalog: "The external spool ran out of filament." |
 
-Read [docs/codec.md](docs/codec.md) for the whole codec, field by field.
+Read [docs/codec.md](docs/codec.md) for the whole codec, field by field, and [docs/lifecycle.md](docs/lifecycle.md) for one print row from claim to resolution.
 
 ## Run it
 
@@ -26,15 +27,23 @@ docker compose exec app npm run print
 `npm run print` starts the `printPart` workflow with the boat, a half-size #3DBenchy, and prints each row as it changes. A simulated print takes a minute:
 
 ```
-[06:15:41] started print-Pmx4azg3g: push benchy-p1s-0.8-tpu.gcode.3mf to p1s-01 over FTPS, then a print row on line-print
-[06:15:43] 8c0710af handoff on line-print: pending claimed by machine-site-1-print-1-01P00A000000001 [started:U-Pmx4azg3g]
-[06:15:58] 8c0710af handoff on line-print: pending claimed by machine-site-1-print-1-01P00A000000001 [started:U-Pmx4azg3g, progress:U-Pmx4azg3g:25]
-  ...
-[06:16:43] 8c0710af handoff on line-print: resolved claimed by machine-site-1-print-1-01P00A000000001 [..., arrived:U-Pmx4azg3g]
-[06:16:45] e877f4a0 handoff on print-unload: pending [released:U-Pmx4azg3g]
+[18:47:00] started print-Pmx6h9h7i: push benchy-p1s-0.8-tpu.gcode.3mf to p1s-01 over FTPS, then a print row on line-print
+[18:47:02] 9d71d36d created   handoff on line-print
+[18:49:09] 9d71d36d claimed   by machine-site-1-print-1-01P00A000000001
+[18:49:09] 9d71d36d item      stage:U-Pmx6h9h7i:heatbed-preheating
+[18:49:11] 9d71d36d item      stage:U-Pmx6h9h7i:auto-bed-leveling
+[18:49:11] 9d71d36d item      stage:U-Pmx6h9h7i:heating-hotend
+[18:49:13] 9d71d36d item      started:U-Pmx6h9h7i
+[18:49:27] 9d71d36d item      progress:U-Pmx6h9h7i:25
+[18:49:41] 9d71d36d item      progress:U-Pmx6h9h7i:50
+[18:49:58] 9d71d36d item      progress:U-Pmx6h9h7i:75
+[18:50:12] 9d71d36d item      arrived:U-Pmx6h9h7i
+[18:50:12] 9d71d36d resolved  {"units":["U-Pmx6h9h7i"],"received":true,"receiver":"p1s-01"}
+[18:50:12] 42520555 created   handoff on print-unload
+[18:50:12] 42520555 item      released:U-Pmx6h9h7i
 ```
 
-The print row was claimed and resolved by `machine-site-1-print-1-01P00A000000001`: the printer's own bot account. Now play the person who takes the part off the plate. Open the dashboard at http://localhost:3000, sign in as `superadmin` with the password in `.env`, and resolve the row on **print-unload**. Its form is "Receive units", the person's half of the same handoff. The script then prints the workflow's steps:
+Each line is one verb on one row: created, claimed, an item added, resolved. The print row was claimed, given its items and resolved by `machine-site-1-print-1-01P00A000000001`: the printer's own bot account, working the row with the verbs a person uses. Now play the person who takes the part off the plate. Open the dashboard at http://localhost:3000, sign in as `superadmin` with the password in `.env`, and resolve the row on **print-unload**. Its form is "Receive units", the person's half of the same handoff. The script then prints the workflow's steps:
 
 ```
 [06:16:50] done: complete
@@ -115,6 +124,18 @@ From there, every step belongs to Long Tail's gateway for the line, except two t
 | 8 | The gateway acts on the events as the printer's bot account: it claims the row, notes items, and resolves it with `{ received: true, receiver: 'p1s-01' }`. | Gateway |
 | 9 | The workflow wakes with that result and moves on. | Workflow |
 
+## Claim, items, resolve
+
+A person works an escalation with three verbs, and the printer works its print row with the same three, through the same API:
+
+| Verb | A person, on the dashboard | The printer, through the codec |
+|---|---|---|
+| Claim | Presses **Claim** | Acknowledges the print request |
+| Add an item | Adds one in the **Items** panel | Reports a stage, its start, its progress, a pause |
+| Resolve | Submits the form | Reports `FINISH`: the part has arrived |
+
+Open the print row on the dashboard while it prints: the footer reads "Claimed by" the printer, and the **Items** panel fills as it goes. How much lands there is two settings in `docker-compose.yml`: `MACHINE_LIFECYCLE` turns the items on, and `MACHINE_PROGRESS_STEP` sets how often progress is noted. [docs/lifecycle.md](docs/lifecycle.md) has the sequence diagram, what claiming means, and every way a print row ends.
+
 ## Why the codec handles this row
 
 There is no special role type. `line-print` is an ordinary role. Three things together make a row the printer's to resolve:
@@ -193,6 +214,7 @@ In Developer Mode a printer may not pause on its own filament runout sensor. Wat
 | `scripts/print.ts` | Start `printPart` with a file and follow its rows |
 | `scripts/wire.ts` | The line's wire record: what went out, what came in, what the gateway did |
 | `docs/codec.md` | The codec, read like a form |
+| `docs/lifecycle.md` | One print row: claimed, given its items, resolved |
 | `boat/` | The boat and the presets it was sliced with |
 | `tests/` | The codec against reports taken from a real P1S, the rows as the gateway reads them, the simulator and its storage |
 
@@ -205,5 +227,6 @@ npm test
 
 - [Machines](https://hotmesh.io/docs/build/machines) on hotmesh.io: the full contract for lines, rows, commands, the codec seam and the topology.
 - [A row becomes a print job](https://hotmesh.io/blog/a-row-becomes-a-print-job): this repo, told as a story.
+- [The codec is the form](https://hotmesh.io/blog/the-codec-is-the-form): the lifecycle a person and a printer share, claim, items, resolve.
 
 #3DBenchy by Creative Tools is in the public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).

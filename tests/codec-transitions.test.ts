@@ -27,9 +27,27 @@ describe('bambu codec: where one print ends and the next begins', () => {
     // The printer names the new job before its state moves on.
     expect(jobEvents(report(codec, partial({ subtask_name: NEXT })))).toEqual([]);
     expect(jobEvents(report(codec, partial({ gcode_state: 'FAILED' })))).toEqual([]);
-    expect(jobEvents(report(codec, partial({ gcode_state: 'RUNNING', stg_cur: 2, mc_percent: 0 })))).toEqual([]);
+    expect(jobEvents(report(codec, partial({ gcode_state: 'RUNNING', stg_cur: 2, mc_percent: 0 })))).toEqual(['progress:U-0002']);
     expect(jobEvents(report(codec, partial({ stg_cur: 0, layer_num: 1, mc_percent: 3 })))).toEqual(['started:U-0002', 'progress:U-0002']);
     expect(jobEvents(report(codec, partial({ gcode_state: 'FINISH', mc_percent: 100 })))).toEqual(['arrived:U-0002', 'finished:U-0002']);
+  });
+
+  it('reports each named stage once, as progress with the stage, before the first layer', () => {
+    const codec = bambuCodec({ root: ROOT, line: LINE });
+    report(codec, fullReport({ gcode_state: 'FINISH', mc_percent: 100 }));
+    report(codec, partial({ subtask_name: NEXT }));
+    const stages = [2, 1, 1, 7].map((stg_cur) => report(codec, partial({ gcode_state: 'RUNNING', stg_cur, mc_percent: 0, layer_num: 0 })));
+    expect(stages.map(jobEvents)).toEqual([['progress:U-0002'], ['progress:U-0002'], [], ['progress:U-0002']]);
+    expect(stages.flat().map((s) => s.body?.body.stage)).toEqual(['heatbed-preheating', 'auto-bed-leveling', 'heating-hotend']);
+    expect(stages.flat().flatMap((s) => s.violations)).toEqual([]);
+    expect(jobEvents(report(codec, partial({ stg_cur: 0, layer_num: 1, mc_percent: 3 })))).toEqual(['started:U-0002', 'progress:U-0002']);
+  });
+
+  it('reports no stage for a code it does not name, or while idle', () => {
+    const codec = bambuCodec({ root: ROOT, line: LINE });
+    report(codec, fullReport({ gcode_state: 'IDLE', stg_cur: 255 }));
+    expect(jobEvents(report(codec, partial({ stg_cur: 2 })))).toEqual([]);
+    expect(jobEvents(report(codec, partial({ gcode_state: 'RUNNING', stg_cur: 5, layer_num: 0 })))).toEqual([]);
   });
 
   it('reads a print that went back to idle without finishing as withdrawn', () => {

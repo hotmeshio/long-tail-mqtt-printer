@@ -62,6 +62,30 @@ export type Phase = typeof PHASE[keyof typeof PHASE];
 /** `stg_cur` while the printer lays down material; other values are heating, leveling and the like. */
 const STAGE_PRINTING = 0;
 
+/**
+ * The stages a print passes through before and between layers, by `stg_cur`,
+ * as the community documents them. Codes not listed are not reported.
+ */
+export const STAGE: Record<number, string> = {
+  1: 'auto-bed-leveling',
+  2: 'heatbed-preheating',
+  3: 'vibration-compensation',
+  4: 'changing-filament',
+  7: 'heating-hotend',
+  8: 'calibrating-extrusion',
+  9: 'scanning-bed-surface',
+  10: 'inspecting-first-layer',
+  11: 'identifying-build-plate',
+  13: 'homing-toolhead',
+  14: 'cleaning-nozzle-tip',
+  15: 'checking-extruder-temperature',
+};
+
+/** The named stage the merged report is in; null while printing, idle, or in a stage not listed. */
+export function stageOf(r: PrinterReport): string | null {
+  return typeof r.stg_cur === 'number' ? STAGE[r.stg_cur] ?? null : null;
+}
+
 /** Fields a full report always carries and a partial one carries only when they change. */
 const FULL_REPORT_FIELDS = ['gcode_state', 'subtask_name', 'mc_percent', 'print_error'];
 
