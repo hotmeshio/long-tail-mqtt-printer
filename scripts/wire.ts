@@ -1,5 +1,5 @@
 /**
- * The line's wire, oldest first: every message the gateway sent the printer
+ * The fleet's wire, oldest first: every message the gateway sent the printer
  * and every message it read back, with what it did to which row.
  *
  *   docker compose exec app npm run wire            the last 200 messages
@@ -11,12 +11,12 @@
  * one line.
  *
  * Env: BASE_URL (http://localhost:3000), LT_USERNAME and LT_PASSWORD, and the
- * line in .env.
+ * fleet in .env.
  */
 
 try { require('dotenv/config'); } catch { /* dotenv is optional */ }
 
-import { bambuLine, printersFromEnv } from '../src/printer/env';
+import { bambuFleet, printersFromEnv } from '../src/printer/env';
 
 const env = process.env;
 const BASE_URL = env.BASE_URL || 'http://localhost:3000';
@@ -42,10 +42,10 @@ const actionText = (a: WireAction) => `${a.verb}${a.itemKey ? ` ${a.itemKey}` : 
 
 async function main(): Promise<void> {
   const limit = Number(process.argv[2] || 200);
-  const line = bambuLine(printersFromEnv());
+  const fleet = bambuFleet(printersFromEnv());
   const { token } = await api('/auth/login', undefined, { username: env.LT_USERNAME, password: env.LT_PASSWORD });
-  const { events, leading } = await api(`/machines/lines/${line.siteId}/${line.lineId}/wire?limit=${limit}`, token);
-  if (leading === false) throw new Error('this replica is not leading the line; ask the one that is');
+  const { events, leading } = await api(`/machines/lines/${fleet.siteId}/${fleet.fleetId}/wire?limit=${limit}`, token);
+  if (leading === false) throw new Error('this replica is not leading the fleet; ask the one that is');
 
   let quiet = 0;
   const flush = () => {

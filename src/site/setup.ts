@@ -3,9 +3,9 @@
  * site NATS start. Everything lands in MACHINE_SITE_DIR (deploy/site):
  *
  * - a development CA, and certificates for the machine broker, the site
- *   NATS, the line's controller (Long Tail's gateway) and the line's bridge;
+ *   NATS, the fleet's controller (Long Tail's gateway) and the fleet's bridge;
  * - site.conf for the site NATS: JetStream, and the users that may publish
- *   and read the line's streams;
+ *   and read the fleet's streams;
  * - mosquitto.conf and its ACL for the machine broker, with one bridge per
  *   printer appended, and each printer's CA read from the printer itself.
  *
@@ -20,10 +20,10 @@ import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { connect, type DetailedPeerCertificate } from 'tls';
 
-import { Machines, type LineDef } from '@hotmeshio/long-tail';
+import { Machines, type FleetDef } from '@hotmeshio/long-tail';
 
 import { bambuCodec } from '../printer/codec';
-import { PRINTER_ACCESS, bambuLine, printersFromEnv, type BambuPrinter } from '../printer/env';
+import { PRINTER_ACCESS, bambuFleet, printersFromEnv, type BambuPrinter } from '../printer/env';
 import { printerCaFile, renderPrinterBridges } from './bridge';
 
 const DAYS = '825';
@@ -49,13 +49,13 @@ function issue(dir: string, name: string, cn: string, extensions: string): void 
 }
 
 /** The development CA, and a certificate for every identity the site needs. */
-function issueCertificates(certDir: string, line: LineDef): void {
+function issueCertificates(certDir: string, fleet: FleetDef): void {
   if (!existsSync(join(certDir, 'ca.pem'))) {
     openssl(certDir, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', DAYS, '-subj', '/CN=machine-line-dev-ca', '-keyout', 'ca.key', '-out', 'ca.pem');
   }
   issue(certDir, 'server', NATS_NAMES[0], `subjectAltName=${sansOf(NATS_NAMES)}\nextendedKeyUsage=serverAuth\n`);
   issue(certDir, 'broker', BROKER_NAMES[0], `subjectAltName=${sansOf(BROKER_NAMES)}\nextendedKeyUsage=serverAuth\n`);
-  for (const id of [...Machines.clientIds(line), Machines.controllerId(line), Machines.bridgeId(line)]) {
+  for (const id of [...Machines.clientIds(fleet), Machines.controllerId(fleet), Machines.bridgeId(fleet)]) {
     issue(certDir, id, id, 'extendedKeyUsage=clientAuth\n');
   }
 }
@@ -76,9 +76,9 @@ function readPrinterCa(printer: BambuPrinter): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  // 1. The line of enabled printers, from .env
+  // 1. The fleet of enabled printers, from .env
   const printers = printersFromEnv();
-  const line = bambuLine(printers);
+  const fleet = bambuFleet(printers);
   const root = process.env.MACHINE_TOPIC_ROOT || Machines.DEFAULT_TOPIC_ROOT;
   const dir = process.env.MACHINE_SITE_DIR ?? 'deploy/site';
   const certDir = join(dir, 'certs');
@@ -87,10 +87,10 @@ async function main(): Promise<void> {
   mkdirSync(brokerDir, { recursive: true });
 
   // 2. Certificates
-  issueCertificates(certDir, line);
+  issueCertificates(certDir, fleet);
 
   // 3. The site NATS: JetStream keeps every report the bridge carries in
-  writeFileSync(join(dir, 'site.conf'), Machines.renderSiteConf(line, {
+  writeFileSync(join(dir, 'site.conf'), Machines.renderSiteConf(fleet, {
     root,
     gatewayUser: process.env.MACHINE_SITE_NATS_USER ?? 'line-gateway',
     gatewayPassword: process.env.MACHINE_SITE_NATS_PASSWORD ?? 'dev_gateway_secret',
@@ -98,21 +98,21 @@ async function main(): Promise<void> {
     storeDir: '/data',
   }));
 
-  // 4. The machine broker: the line's listener and ACL, then a bridge to each printer's own broker
-  const brokerConf = Machines.renderMosquittoConf(line, {
+  // 4. The machine broker: the fleet's listener and ACL, then a bridge to each printer's own broker
+  const brokerConf = Machines.renderMosquittoConf(fleet, {
     root, certDir: BROKER_CERTS, siteNats: 'site-nats:8883', aclFile: '/mosquitto/config/acl',
   });
-  const bridges = renderPrinterBridges(line, printers, { root, certDir: BROKER_CERTS });
+  const bridges = renderPrinterBridges(fleet, printers, { root, certDir: BROKER_CERTS });
   writeFileSync(join(brokerDir, 'mosquitto.conf'), `${brokerConf}\n${bridges}`);
-  writeFileSync(join(brokerDir, 'acl'), Machines.renderMosquittoAcl(line, bambuCodec({ root, line })));
+  writeFileSync(join(brokerDir, 'acl'), Machines.renderMosquittoAcl(fleet, bambuCodec({ root, fleet })));
 
   // 5. Each bridged printer's CA, read once from the printer
-  const bridged = printers.filter((p) => line.machines.some((m) => m.machineId === p.station));
+  const bridged = printers.filter((p) => fleet.machines.some((m) => m.machineId === p.station));
   for (const printer of bridged) {
     const file = join(certDir, printerCaFile('.', printer.serial));
     if (!existsSync(file)) writeFileSync(file, await readPrinterCa(printer));
   }
-  console.log(JSON.stringify({ level: 'info', event: 'site.ready', dir, line: `${line.siteId}/${line.lineId}`, printers: bridged.map((p) => p.station) }));
+  console.log(JSON.stringify({ level: 'info', event: 'site.ready', dir, fleet: `${fleet.siteId}/${fleet.fleetId}`, printers: bridged.map((p) => p.station) }));
 }
 
 main().catch((err) => {

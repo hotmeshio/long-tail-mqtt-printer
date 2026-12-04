@@ -56,12 +56,12 @@ const DEFAULT_PRINT_TIMEOUT = '6h';
 const DECISION_TIMEOUT = '7d';
 
 export interface PrintPartInput {
-  /** The line the printer is on; the gateway acts only on rows that name its own line. */
+  /** The fleet the printer is in; its gateway acts only on rows that name it. */
   siteId: string;
-  lineId: string;
-  /** The printer's station id on the line, e.g. p1s-01. */
+  fleetId: string;
+  /** The printer's station id in the fleet, e.g. p1s-01. */
   printer: string;
-  /** The role the line declares for the printer; a print row is parked here. */
+  /** The role the fleet declares for the printer; a print row is parked here. */
   printerRole: string;
   /** People who take the part off the plate. */
   unloadRole: string;
@@ -88,8 +88,8 @@ const fileName = (input: PrintPartInput) => `${input.printKey}.gcode.3mf`;
 
 /**
  * The print row. Three things make it the printer's to resolve: its type is
- * `handoff` with these facets, it is parked on the role the line declares for
- * `toMachine`, and `siteId`/`lineId` name the line the gateway leads.
+ * `handoff` with these facets, it is parked on the role the fleet declares for
+ * `toMachine`, and `siteId`/`fleetId` name the fleet whose gateway hears that printer.
  */
 export function printRow(input: PrintPartInput, file: Pick<PushedFile, 'url' | 'sha256'>, attempt: number) {
   const unit = unitOf(input);
@@ -100,7 +100,7 @@ export function printRow(input: PrintPartInput, file: Pick<PushedFile, 'url' | '
     description: `${unit.unitId}: print on ${input.printer}`,
     metadata: {
       siteId: input.siteId,
-      lineId: input.lineId,
+      fleetId: input.fleetId,
       units: [unit],
       jobId: printJobId(input, attempt),
       senderJobId: null,
@@ -113,6 +113,7 @@ export function printRow(input: PrintPartInput, file: Pick<PushedFile, 'url' | '
       artifactUrl: file.url,
       artifactSha256: file.sha256,
       attempt,
+      // Items of its own instead of the defaults: watch: { take: Machines.lifecycleTake(10) }
     },
   };
 }
@@ -127,7 +128,7 @@ export function unloadRow(input: PrintPartInput, fromPrinter: boolean, printAtte
     description: `Take ${unit.unitId} off ${input.printer}`,
     metadata: {
       siteId: input.siteId,
-      lineId: input.lineId,
+      fleetId: input.fleetId,
       units: [unit],
       jobId: `${input.printKey}-exit`,
       senderJobId: fromPrinter ? printJobId(input, printAttempt) : null,
@@ -176,7 +177,7 @@ async function askServicing(input: PrintPartInput, step: number, attempt: number
       priority: DECISION_PRIORITY,
       workflowType: PRINT_PART_WORKFLOW,
       metadata: {
-        siteId: input.siteId, lineId: input.lineId, printer: input.printer, orderRef: input.printKey,
+        siteId: input.siteId, fleetId: input.fleetId, printer: input.printer, orderRef: input.printKey,
         errorCode: outcome.errorCode, detail: outcome.detail ?? null, decisions, round,
       },
       timeout: DECISION_TIMEOUT,

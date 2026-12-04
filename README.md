@@ -14,6 +14,15 @@ Long Tail parks work as rows, and every actor needs a translation between the ro
 
 Read [docs/codec.md](docs/codec.md) for the whole codec, field by field, and [docs/lifecycle.md](docs/lifecycle.md) for one print row from claim to resolution.
 
+The repo is four steps, and only the first one knows MQTT exists:
+
+| Step | Who | What it is here |
+|---|---|---|
+| **Hear** | The fleet's gateway | The printers and the codec they speak, declared once. One gateway hears every report |
+| **Assign** | `printPart` | A print is a row on the printer's role; the printer claims it, adds its items and resolves it |
+| **Watch** | `printerTwin` | The printer's digital twin parks a watch per state and sleeps; the gateway wakes it when the state changes |
+| **Ask** | `printerTwin` | When an alarm stops a print, the twin parks a pause command; the printer's reply resolves it |
+
 ## Run it
 
 You need Docker. Nothing else.
@@ -21,6 +30,7 @@ You need Docker. Nothing else.
 ```bash
 cp .env.example .env
 docker compose up -d --build
+docker compose exec app npm run twin     # bring the printer's twin to life, once
 docker compose exec app npm run print
 ```
 
@@ -29,7 +39,7 @@ docker compose exec app npm run print
 ```
 [18:47:00] started print-Pmx6h9h7i: push benchy-p1s-0.8-tpu.gcode.3mf to p1s-01 over FTPS, then a print row on line-print
 [18:47:02] 9d71d36d created   handoff on line-print
-[18:49:09] 9d71d36d claimed   by machine-site-1-print-1-01P00A000000001
+[18:49:09] 9d71d36d claimed   by machine-site-1-printers-01P00A000000001
 [18:49:09] 9d71d36d item      stage:U-Pmx6h9h7i:heatbed-preheating
 [18:49:11] 9d71d36d item      stage:U-Pmx6h9h7i:auto-bed-leveling
 [18:49:11] 9d71d36d item      stage:U-Pmx6h9h7i:heating-hotend
@@ -43,7 +53,7 @@ docker compose exec app npm run print
 [18:50:12] 42520555 item      released:U-Pmx6h9h7i
 ```
 
-Each line is one verb on one row: created, claimed, an item added, resolved. The print row was claimed, given its items and resolved by `machine-site-1-print-1-01P00A000000001`: the printer's own bot account, working the row with the verbs a person uses. Now play the person who takes the part off the plate. Open the dashboard at http://localhost:3000, sign in as `superadmin` with the password in `.env`, and resolve the row on **print-unload**. Its form is "Receive units", the person's half of the same handoff. The script then prints the workflow's steps:
+Each line is one verb on one row: created, claimed, an item added, resolved. The print row was claimed, given its items and resolved by `machine-site-1-printers-01P00A000000001`: the printer's own bot account, working the row with the verbs a person uses. Now play the person who takes the part off the plate. Open the dashboard at http://localhost:3000, sign in as `superadmin` with the password in `.env`, and resolve the row on **print-unload**. Its form is "Receive units", the person's half of the same handoff. The script then prints the workflow's steps:
 
 ```
 [06:16:50] done: complete
@@ -60,7 +70,7 @@ docker compose exec app npm run wire
 ```
 
 ```
-00:39:59 OUT line/v1/site-1/print-1/01P00A000000001/request
+00:39:59 OUT line/v1/site-1/printers/01P00A000000001/request
          {"print":{"sequence_id":"c20dc53b-...:dispatch","command":"project_file","param":"Metadata/plate_1.gcode",
           "subtask_name":"Pmx3yzpgt-p1s-01~U-Pmx3yzpgt","url":"file:///sdcard/cache/Pmx3yzpgt.gcode.3mf", ...}}
 00:39:59 IN  reply accepted c20dc53b-...:dispatch
@@ -72,9 +82,47 @@ docker compose exec app npm run wire
 00:40:59 IN  job finished U-Pmx3yzpgt (Pmx3yzpgt-p1s-01) ok  →  accumulate released:U-Pmx3yzpgt on row 29f54a49
 ```
 
-Each `OUT` line is a request exactly as the codec wrote it. Each `IN` line is the event the codec read, and what the gateway did with it. The dashboard's **Lines** view shows the same tape live: open the line `site-1 / print-1`.
+Each `OUT` line is a request exactly as the codec wrote it. Each `IN` line is the event the codec read, and what the gateway did with it. The dashboard's **Lines** view shows the same tape live: open `site-1 / printers`.
 
-## The workflow: push, print, clear, unload
+And the printer's own story, by its serial number:
+
+```bash
+docker compose exec app npm run history
+```
+
+```
+01P00A000000001: 5 escalations
+12-04 14:52:26  idling                             until 12-04 14:52:43 is:lastEvent=started|progress
+12-04 14:52:43  printing   Pmx93rw1i-p1s-01        until 12-04 14:53:05 is:alarm=raised
+                   items      stage:…:auto-bed-leveling, stage:…:heating-hotend, progress:…:25, alarm:print-error:raised:…
+                   aggregate  {"percent":33,"peakBedC":31.625,"peakNozzleC":249.96875}
+12-04 14:53:05  servicing  Pmx93rw1i-p1s-01        until 12-04 14:53:18 is:alarm=none
+12-04 14:53:19  printing   Pmx93rw1i-p1s-01        until 12-04 14:53:58 on:finished
+                   items      progress:…:25, progress:…:50, progress:…:75, finished:…
+                   aggregate  {"percent":98,"peakBedC":31.625,"peakNozzleC":249.96875}
+12-04 14:53:58  idling                             now
+```
+
+That run had a filament runout at 33% (`curl -X POST localhost:8092/runout`, then `/resume`). Each line is one escalation the twin parked: the state the printer was in, the print it was on, what woke the twin, and what the gateway kept while it slept. [Watch: the twin](#3-watch-the-twin) explains it.
+
+## 1. Hear: the fleet
+
+The printers and the codec they speak are declared once, in [src/index.ts](src/index.ts):
+
+```ts
+const printers = bambuFleet(printersFromEnv()); // one print station per printer in .env
+
+await start({
+  // ...database, auth, workers
+  machines: { fleets: [{ ...printers, codec: bambuCodec({ root, fleet: printers }) }] },
+});
+```
+
+A fleet is the machines one gateway hears. One replica leads it (a Postgres advisory lock) and runs its gateway, the single listener for every printer in it: every report passes through the codec into the line protocol's events, and every request the gateway sends passes back through it. Other replicas stand by and take over. Nothing else in the repo opens an MQTT connection, and no workflow imports one.
+
+`start({ machines })` makes the fleet's roles (`line-print`, `print-unload`, `print-servicing`, each with its form), a bot account for each printer on the printer's role, and a controller account for the gateway. Sending a printer anything means parking a row on its role, so Long Tail's role permissions decide who can.
+
+## 2. Assign: push, print, clear, unload
 
 [`src/workflows/print-part.ts`](src/workflows/print-part.ts) never imports MQTT or FTP:
 
@@ -95,10 +143,10 @@ The print row the workflow parks:
 
 ```ts
 await conditionalAccumulator(signalKeys.handoff(printKey, 0, attempt), {
-  role: 'line-print',                 // the role the line declares for the printer
+  role: 'line-print',                 // the role the fleet declares for the printer
   type: 'handoff',
   metadata: {
-    siteId: 'site-1', lineId: 'print-1',
+    siteId: 'site-1', fleetId: 'printers',
     toMachine: 'p1s-01', fromMachine: null,
     jobId: 'Pmx4azg3g-p1s-01',
     units: [{ unitId: 'U-Pmx4azg3g', carrierId: 'PLATE-Pmx4azg3g' }],
@@ -110,14 +158,14 @@ await conditionalAccumulator(signalKeys.handoff(printKey, 0, attempt), {
 });
 ```
 
-From there, every step belongs to Long Tail's gateway for the line, except two that belong to the codec:
+From there, every step belongs to the fleet's gateway, except two that belong to the codec:
 
 | # | What happens | Who |
 |---|---|---|
 | 1 | The row is created. Long Tail publishes an escalation event in process. | Long Tail |
-| 2 | The gateway leading `site-1/print-1` reads the row back and checks it is a handoff into `p1s-01` on `p1s-01`'s role. | Gateway |
+| 2 | The gateway leading `site-1/printers` reads the row back and checks it is a handoff into `p1s-01` on `p1s-01`'s role. | Gateway |
 | 3 | The printer has room (`queueDepth: 1`) and the row names a file (`requireArtifact`), so the gateway builds a generic `dispatch` command. | Gateway |
-| 4 | `encode` turns it into `print.project_file` on `line/v1/site-1/print-1/<serial>/request`. | **Codec** ([requests.ts](src/printer/codec/requests.ts)) |
+| 4 | `encode` turns it into `print.project_file` on `line/v1/site-1/printers/<serial>/request`. | **Codec** ([requests.ts](src/printer/codec/requests.ts)) |
 | 5 | The gateway publishes it to the machine broker at QoS 1; a Mosquitto bridge carries it to the printer's own broker as `device/<serial>/request`. | Gateway, broker |
 | 6 | The printer acknowledges and prints. Its reports come back over the bridge into the site NATS, where JetStream keeps every one. | Printer, broker, NATS |
 | 7 | `decode` turns each report into generic events: `reply accepted`, `started`, `progress`, `arrived`, alarms, presence. | **Codec** ([reports.ts](src/printer/codec/reports.ts)) |
@@ -134,28 +182,61 @@ A person works an escalation with three verbs, and the printer works its print r
 | Add an item | Adds one in the **Items** panel | Reports a stage, its start, its progress, a pause |
 | Resolve | Submits the form | Reports `FINISH`: the part has arrived |
 
-Open the print row on the dashboard while it prints: the footer reads "Claimed by" the printer, and the **Items** panel fills as it goes. How much lands there is two settings in `docker-compose.yml`: `MACHINE_LIFECYCLE` turns the items on, and `MACHINE_PROGRESS_STEP` sets how often progress is noted. [docs/lifecycle.md](docs/lifecycle.md) has the sequence diagram, what claiming means, and every way a print row ends.
+Open the print row on the dashboard while it prints: the footer reads "Claimed by" the printer, and the **Items** panel fills as it goes. Which items a handoff gets by default is two settings in `docker-compose.yml`: `MACHINE_LIFECYCLE` turns them on, and `MACHINE_PROGRESS_STEP` sets how often progress is noted. A print row can name its own instead, with a watch's `take` in `metadata.watch` ([print-part.ts](src/workflows/print-part.ts) shows how). [docs/lifecycle.md](docs/lifecycle.md) has the sequence diagram, what claiming means, and every way a print row ends.
 
-## Why the codec handles this row
+## Why the gateway serves this row
 
 There is no special role type. `line-print` is an ordinary role. Three things together make a row the printer's to resolve:
 
-1. **It is a handoff.** Its type is `handoff` and its metadata carries the handoff facets: `siteId`, `lineId`, `jobId`, `units`, `toMachine`.
-2. **It is on the machine's role.** The line declares which role each machine resolves (`machines[].role`, by default `line-<process>`, so `line-print` here).
-3. **It names a line the gateway leads.** `siteId` and `lineId` must match. Each line has one gateway, led by one replica that holds a Postgres advisory lock.
+1. **It is a handoff.** Its type is `handoff` and its metadata carries the handoff facets: `siteId`, `fleetId`, `jobId`, `units`, `toMachine`.
+2. **It is on the machine's role.** The fleet declares which role each machine resolves (`machines[].role`, by default `line-<process>`, so `line-print` here).
+3. **It names the fleet.** `siteId` and `fleetId` name the fleet whose gateway hears `toMachine`.
 
-The line and its codec are declared once, in [src/index.ts](src/index.ts):
+## 3. Watch: the twin
+
+A durable workflow cannot hold a socket open, and it does not need to. [`src/workflows/printer-twin.ts`](src/workflows/printer-twin.ts) is the printer's digital twin, and it never touches MQTT. It parks a watch for the state the printer is in and sleeps. The gateway, which hears every report anyway, keeps the items and values the watch asks for, and resolves it the moment the state changes. The twin wakes once, decides the next state, and parks the next watch. Each watch is declared in [`twin-watch.ts`](src/workflows/twin-watch.ts):
 
 ```ts
-const line = bambuLine(printersFromEnv()); // a print station per printer in .env
+[PRINTER_STATE.PRINTING]: {
+  take: {
+    stage:    { key: 'stage:{jobId}:{stage}', keep: ['jobId', 'stage'] },
+    progress: { key: 'progress:{jobId}:{step}', step: 25, keep: ['percent', 'remainingSec', 'detail.layer', 'detail.bedC', 'detail.nozzleC'] },
+    finished: { key: 'finished:{jobId}', keep: ['jobId', 'result'] },
+    alarm:    { key: 'alarm:{alarmId}:{state}:{raisedAt}', keep: ['code', 'level', 'text', 'state'] },
+  },
+  aggregate: {
+    percent:     { from: 'progress.percent', reduce: 'latest' },
+    peakBedC:    { from: 'progress.detail.bedC', reduce: 'max' },
+    peakNozzleC: { from: 'progress.detail.nozzleC', reduce: 'max' },
+  },
+  until: { any: [{ on: ['finished', 'withdrawn'] }, { is: { lastEvent: ['finished', 'withdrawn'] } }, { is: { alarm: 'raised' } }, { is: { presence: 'offline' } }] },
+},
+```
 
-await start({
-  // ...database, auth, workers
-  machines: { lines: [line], codec: bambuCodec({ root, line }) },
+| Part | Says | Here |
+|---|---|---|
+| `take` | Which events become items on the escalation, under what key, keeping which fields | Each stage, every 25%, the finish, each alarm |
+| `aggregate` | Values kept current as events arrive, written beside each item and returned on wake | The last percent and the hottest bed and nozzle |
+| `until` | What wakes the twin: an event after the watch opened (`on`), a state true now (`is`), a value, or a time | The print ends, an alarm, the printer drops off |
+
+`detail.bedC` and `detail.nozzleC` are the printer's `bed_temper` and `nozzle_temper`; the codec puts them in each progress event and declares them in its `vocabulary`, so a misspelled field is refused when the watch is parked rather than read as empty.
+
+Every watch is an escalation on the printer's role, tagged with `serialNumber`, `printerState` (`idling`, `printing`, `servicing`, `offline`) and the `orderRef` it is printing. That is why `npm run history` works: it is one search, `GET /api/escalations?facets={"serialNumber":"01P00A000000001"}`, and the same search works on the dashboard and for an agent. The printer's history is the escalations its twin parked over time.
+
+The twin lives as long as the printer does. Every 50 states it hands on to a fresh run carrying its state, so its own history stays short. `npm run twin` starts it once; running it again leaves a living twin as it is.
+
+## 4. Ask: the pause
+
+When a watch wakes on an alarm during a print, the twin asks the printer to pause, so the part waits until someone has seen to it:
+
+```ts
+await conditional(`twin-${serialNumber}-l${link}-${n}-pause`, {
+  ...Machines.commandRow(printer, Machines.OP.PAUSE),
+  timeout: '5m',
 });
 ```
 
-`start({ machines })` makes the line's roles (`line-print`, `print-unload`, `print-servicing`, each with its form), a bot account for each printer on the printer's role, and a controller account for the gateway. Sending a printer a job means parking a row on its role, so Long Tail's role permissions decide who can.
+A command is a row too. The gateway sends `print.pause` through the codec and resolves the row with the printer's reply, `{ accepted: true, status: 'accepted' }`. The twin then watches `servicing` until the alarm clears, and goes back to `printing`.
 
 ## The components
 
@@ -165,8 +246,9 @@ await start({
 | Activities | [src/workflows/activities.ts](src/workflows/activities.ts) | `pushFile` and `clearFile`: the bytes, over FTPS |
 | Codec | [src/printer/codec/](src/printer/codec) | The printer's form: [requests.ts](src/printer/codec/requests.ts) (what it is asked), [reports.ts](src/printer/codec/reports.ts) (what it says), [protocol.ts](src/printer/codec/protocol.ts) (its vocabulary), [catalog.ts](src/printer/codec/catalog.ts) (its errors, in sentences) |
 | Printer storage | [src/printer/files.ts](src/printer/files.ts) | Upload and delete over implicit FTPS on port 990 |
-| Line | [src/printer/env.ts](src/printer/env.ts) | The printers from `.env`: station, serial, role, `queueDepth: 1`, `requireArtifact` |
-| Gateway | inside Long Tail (`app`) | Watches the line's rows and the printers' reports, and connects them |
+| Twin | [src/workflows/printer-twin.ts](src/workflows/printer-twin.ts), [twin-watch.ts](src/workflows/twin-watch.ts) | One watch per state, one escalation each; a pause when an alarm stops a print |
+| Fleet | [src/printer/env.ts](src/printer/env.ts) | The printers from `.env`: station, serial, role, `queueDepth: 1`, `requireArtifact` |
+| Gateway | inside Long Tail (`app`) | The fleet's single listener: reads every report through the codec, serves the rows on the printers' roles |
 | Machine broker | `machine-broker` (Mosquitto) | TLS with client certificates and an ACL; one bridge per printer to the printer's own broker |
 | Site NATS | `site-nats` (JetStream) | Keeps every report in a durable stream |
 | Site setup | [src/site/](src/site) | Renders the certificates, the broker and NATS configuration, and the bridges |
@@ -184,7 +266,7 @@ curl -X POST localhost:8092/occupy      # a print started elsewhere takes the pr
 curl -X POST localhost:8092/vacate      # that print ends; the printer is idle
 ```
 
-- **Runout:** the printer pauses with error `07FF-8011`. A `line-alarm` row goes to `print-servicing` with the catalog's sentence. The print row gets a `paused:print-error:…` item and stays open. After `resume`, the alarm row resolves itself and the print finishes.
+- **Runout:** the printer pauses with error `07FF-8011`. A `line-alarm` row goes to `print-servicing` with the catalog's sentence. The print row gets a `paused:print-error:…` item and stays open. The twin wakes on the alarm, asks for a pause, and watches `servicing`. After `resume`, the alarm row resolves itself, the twin goes back to `printing`, and the print finishes.
 - **Busy printer:** after `occupy`, the printer refuses the next print. The print row resolves `dispatch-refused` and the workflow asks `print-servicing`: retry, manual or scrap. `vacate`, then answer `retry`: the print runs again from the file already on the printer.
 - **Unreachable printer before the push:** `docker compose stop printer-sim-broker printer-sim`, then print. The push fails four times over about 30 seconds, and the workflow asks `print-servicing` to retry or scrap. Start the printer again (`docker compose start printer-sim`, then `printer-sim-broker`) and answer `retry`.
 - **Printer offline mid-print:** a `machine-offline` row goes to `print-servicing` after 15 seconds and resolves itself when the printer is heard again.
@@ -205,18 +287,20 @@ In Developer Mode a printer may not pause on its own filament runout sensor. Wat
 
 | Path | Holds |
 |---|---|
-| `src/index.ts` | `start()`: the database, the worker, the line and its codec |
-| `src/workflows/` | `printPart` and its activities |
+| `src/index.ts` | `start()`: the database, the workers, the fleet and its codec |
+| `src/workflows/` | `printPart` and its activities; `printerTwin` and its watches |
 | `src/printer/codec/` | The codec: what the printer is asked, what it says, its vocabulary and its errors |
-| `src/printer/` | The line from `.env`, and the printer's storage over FTPS |
+| `src/printer/` | The fleet from `.env`, and the printer's storage over FTPS |
 | `src/site/` | The site setup and the printer bridges |
 | `src/sim/` | The simulated printer: its broker's files, FTPS storage, the printer, the drills |
 | `scripts/print.ts` | Start `printPart` with a file and follow its rows |
-| `scripts/wire.ts` | The line's wire record: what went out, what came in, what the gateway did |
+| `scripts/twin.ts` | Bring each printer's twin to life, once |
+| `scripts/history.ts` | A printer's history by serial number: each state its twin saw |
+| `scripts/wire.ts` | The fleet's wire record: what went out, what came in, what the gateway did |
 | `docs/codec.md` | The codec, read like a form |
 | `docs/lifecycle.md` | One print row: claimed, given its items, resolved |
 | `boat/` | The boat and the presets it was sliced with |
-| `tests/` | The codec against reports taken from a real P1S, the rows as the gateway reads them, the simulator and its storage |
+| `tests/` | The codec against reports taken from a real P1S, the rows as the gateway reads them, the twin's watches served by the real gateway, the simulator and its storage |
 
 ```bash
 npm install
@@ -225,8 +309,9 @@ npm test
 
 ## Further reading
 
-- [Machines](https://hotmesh.io/docs/build/machines) on hotmesh.io: the full contract for lines, rows, commands, the codec seam and the topology.
+- [Machines](https://hotmesh.io/docs/build/machines) on hotmesh.io: the full contract for fleets, rows, commands, watches, the codec seam and the topology.
 - [A row becomes a print job](https://hotmesh.io/blog/a-row-becomes-a-print-job): this repo, told as a story.
-- [The codec is the form](https://hotmesh.io/blog/the-codec-is-the-form): the lifecycle a person and a printer share, claim, items, resolve.
+- [The codec is the form](https://hotmesh.io/blog/the-codec-is-the-form): the lifecycle a person and a printer share, claim, items, resolve, and the watch that reads it back.
+- [It's alive: introducing digital twins](https://hotmesh.io/blog/its-alive-introducing-digital-twins): the twin in this repo, and the printer's history as escalations.
 
 #3DBenchy by Creative Tools is in the public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).

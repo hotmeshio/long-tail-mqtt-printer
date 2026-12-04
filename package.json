@@ -8,6 +8,8 @@
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "start": "ts-node --transpile-only src/index.ts",
     "print": "ts-node --transpile-only scripts/print.ts",
+    "twin": "ts-node --transpile-only scripts/twin.ts",
+    "history": "ts-node --transpile-only scripts/history.ts",
     "wire": "ts-node --transpile-only scripts/wire.ts",
     "site": "ts-node --transpile-only src/site/setup.ts",
     "sim": "ts-node --transpile-only src/sim/main.ts",
@@ -17,7 +19,7 @@
   },
   "dependencies": {
     "@hotmeshio/hotmesh": "^0.33.1",
-    "@hotmeshio/long-tail": "^0.42.3",
+    "@hotmeshio/long-tail": "^0.44.0",
     "mqtt": "^5.16.1"
   },
   "devDependencies": {

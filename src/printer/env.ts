@@ -3,19 +3,19 @@
  * BAMBU_PRINTERS and described by BAMBU_<STATION>_* variables, the station
  * upper-cased with `-` as `_`:
  *
- *   BAMBU_SITE_ID=site-1         the site and line the printers form
- *   BAMBU_LINE_ID=print-1
+ *   BAMBU_SITE_ID=site-1         the site the printers are on
+ *   BAMBU_FLEET_ID=printers      the fleet they form: one gateway hears them all
  *   BAMBU_PRINTERS=p1s-01,h2s-01
  *   BAMBU_P1S_01_SERIAL=...      the printer's serial (its MQTT topic level)
  *   BAMBU_P1S_01_HOST=...        its LAN address
  *   BAMBU_P1S_01_CODE=...        its LAN access code
- *   BAMBU_P1S_01_ENABLED=true    only enabled printers are bridged and on the line
+ *   BAMBU_P1S_01_ENABLED=true    only enabled printers are bridged and in the fleet
  *
  * A printer takes commands from Long Tail only with LAN Only and Developer
  * Mode turned on at the printer.
  */
 
-import { Machines, type LineDef, type MachineDef } from '@hotmeshio/long-tail';
+import { Machines, type FleetDef, type MachineDef } from '@hotmeshio/long-tail';
 
 export interface BambuPrinter {
   station: string;
@@ -77,13 +77,13 @@ function printerDef(p: BambuPrinter): MachineDef {
   };
 }
 
-/** The line of enabled printers: one print station each, a person unloads, a person services. */
-export function bambuLine(printers: BambuPrinter[], env: Env = process.env): LineDef {
+/** The fleet of enabled printers: one print station each, a person unloads, a person services. */
+export function bambuFleet(printers: BambuPrinter[], env: Env = process.env): FleetDef {
   const enabled = printers.filter((p) => p.enabled);
   if (!enabled.length) throw new Error('no printer is enabled; set BAMBU_<STATION>_ENABLED=true for one');
   return {
     siteId: required(env, 'BAMBU_SITE_ID'),
-    lineId: required(env, 'BAMBU_LINE_ID'),
+    fleetId: required(env, 'BAMBU_FLEET_ID'),
     roles: { exit: BAMBU_ROLES.UNLOAD, operator: BAMBU_ROLES.SERVICING },
     machines: enabled.map(printerDef),
   };

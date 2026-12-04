@@ -1,6 +1,6 @@
 # The codec is the printer's form
 
-Long Tail parks work as escalation rows. Who resolves a row depends on its role, and every kind of actor needs a translation between the row and what it understands. For a person, that translation is the role's **form**. For a machine, it is the line's **codec**. This page reads the Bambu codec the way you would read a form.
+Long Tail parks work as escalation rows. Who resolves a row depends on its role, and every kind of actor needs a translation between the row and what it understands. For a person, that translation is the role's **form**. For a machine, it is the fleet's **codec**. This page reads the Bambu codec the way you would read a form.
 
 ## Two actors, one row
 
@@ -8,7 +8,7 @@ A form schema is JSON that says what a person sees and what they must fill in. T
 
 | | Form, for a person | Codec, for a printer |
 |---|---|---|
-| Declared on | The role: `form_schema` | The line: `start({ machines: { codec } })` |
+| Declared on | The role: `form_schema` | The fleet: `start({ machines: { fleets: [{ ...printers, codec }] } })` |
 | Shows the row as | Fields on the dashboard | A request on MQTT: `print.project_file` |
 | Names what it needs | `required: ['received']` | The row's file: `artifactUrl`, `artifactSha256` (`requireArtifact` on the machine) |
 | The actor answers with | A submission | Reports: `gcode_state`, `mc_percent`, `print_error` |
@@ -90,7 +90,7 @@ await clear(input, history);
 | `dispatch` | `print.project_file` | A print row is parked and the printer has room |
 | `pause` / `resume` | `print.pause` / `print.resume` | A command row asks for it |
 | `cancel` | `print.stop` | Only for the print it names |
-| `snapshot` | `pushing.pushall` | On taking the line, and whenever the gateway needs the printer's whole state |
+| `snapshot` | `pushing.pushall` | On taking the fleet, and whenever the gateway needs the printer's whole state |
 
 The print request, field by field:
 
@@ -108,13 +108,13 @@ The print request, field by field:
 
 [`src/printer/codec/reports.ts`](../src/printer/codec/reports.ts) is the other half of the form. A person submits once; a printer reports about once a second, and after a full report it sends only the fields that changed. So the codec keeps one merged report per printer ([`state.ts`](../src/printer/codec/state.ts)), reads the print's phase from it, and emits an event only when something meaningful changes:
 
-| Printer report | Line event | On the print row |
+| Printer report | Event | On the print row |
 |---|---|---|
 | An acknowledgement with `result: success` | `reply accepted` | Claimed by the printer's bot account |
 | An acknowledgement with an `err_code` | `reply refused` | Resolved `dispatch-refused` |
 | `stg_cur` names a stage: heating, leveling, … | `job progress` with `stage` | Item `stage:<unit>:<stage>` |
 | `gcode_state` RUNNING or PAUSE, the first time | `job started` | Item `started:<unit>` |
-| `mc_percent` changes | `job progress` with `percent` | Items at 25, 50 and 75 |
+| `mc_percent` changes | `job progress` with `percent`, and `layer_num`, `bed_temper`, `nozzle_temper` as `detail.layer`, `detail.bedC`, `detail.nozzleC` | Items at 25, 50 and 75 |
 | `gcode_state` FINISH | `job arrived`, `job finished` | Resolved `{ received: true }` |
 | `gcode_state` FAILED, or back to IDLE before FINISH | `job withdrawn` | Resolved `withdrawn` |
 | `print_error` set, then back to 0 | `alarm raised`, `alarm cleared` | Items `paused:…`, `resumed:…`, and a `line-alarm` row |
@@ -123,6 +123,16 @@ The print request, field by field:
 Claimed, items, resolved: these are the verbs a person performs on the same row, and [lifecycle.md](lifecycle.md) follows one print through them.
 
 Two keys tie everything together, and neither needs the codec to know about rows: `sequence_id` ties an acknowledgement to a command, and `subtask_name` ties a report to a print. The codec stays a function of messages; the gateway owns the rows.
+
+## What a watch can read
+
+A form's fields are what a person can fill in. A codec's `vocabulary` is what a workflow can watch for. The events carry the line protocol's fields, and the codec declares what it adds, by kind:
+
+```ts
+vocabulary: { progress: ['detail.layer', 'detail.layers', 'detail.bedC', 'detail.nozzleC'] },
+```
+
+A watch that names `progress.detail.bedC` reads the printer's `bed_temper`, through the codec, without knowing the printer's field name. A watch that names a field the codec does not declare, `detail.bedTemp` say, is refused when it is parked, the way a form refuses a field it does not have. The printer's twin keeps the hottest bed and nozzle of each print this way ([README](../README.md#3-watch-the-twin)).
 
 ## When something goes wrong
 
@@ -147,7 +157,7 @@ The printer serves implicit FTPS on port 990. Uploads use passive mode with the 
 
 ## What a codec never does
 
-- **No I/O.** `encode` returns messages and `decode` returns events. The gateway may call `encode` as a dry run, replay messages after a restart, or hand the line to another replica; a codec that wrote files or called APIs would do it twice.
+- **No I/O.** `encode` returns messages and `decode` returns events. The gateway may call `encode` as a dry run, replay messages after a restart, or hand the fleet to another replica; a codec that wrote files or called APIs would do it twice.
 - **No rows.** The codec never reads, claims or resolves an escalation. The gateway does, as the printer's bot account.
 - **No bytes.** Files move before (pushed) or after (pulled) the message, never inside it.
 

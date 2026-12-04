@@ -12,7 +12,7 @@ One escalation, many messages. A printer reports about once a second for as long
 
 ```
 9d71d36d created   handoff on line-print
-9d71d36d claimed   by machine-site-1-print-1-01P00A000000001
+9d71d36d claimed   by machine-site-1-printers-01P00A000000001
 9d71d36d item      stage:U-Pmx6h9h7i:heatbed-preheating
 9d71d36d item      stage:U-Pmx6h9h7i:auto-bed-leveling
 9d71d36d item      stage:U-Pmx6h9h7i:heating-hotend
@@ -60,7 +60,7 @@ The workflow parks the row and waits. It never sees MQTT, and the printer never 
 
 ## Claiming
 
-A claim says the row is someone's. On the dashboard a person picks a duration and presses **Claim**; the footer then reads "Claimed by" them. A print row's footer reads "Claimed by machine-site-1-print-1-01P00A000000001": the printer's bot account, which `start({ machines })` made for it on its role.
+A claim says the row is someone's. On the dashboard a person picks a duration and presses **Claim**; the footer then reads "Claimed by" them. A print row's footer reads "Claimed by machine-site-1-printers-01P00A000000001": the printer's bot account, which `start({ machines })` made for it on its role.
 
 The gateway claims only once the printer has the job. It sends the print request, waits for the acknowledgement that carries the request's `sequence_id`, and claims then. So an unclaimed print row means the printer does not have the print yet:
 
@@ -87,14 +87,16 @@ What becomes an item is decided in two places.
 
 The stage names are a table in [`protocol.ts`](../src/printer/codec/protocol.ts) (`STAGE`), from the `stg_cur` codes as the community documents them. Add a code there and it becomes an item; leave it out and it stays in the stream.
 
-**The gateway decides how much of it lands on the row.** Two settings, in `docker-compose.yml`:
+**The row decides how much of it lands there.** By default, two settings in `docker-compose.yml` apply to every handoff:
 
 | Setting | Here | Effect |
 |---|---|---|
 | `MACHINE_LIFECYCLE` | `on` | Stages, start, progress and pauses become items. Off, the row holds only the arrival. |
 | `MACHINE_PROGRESS_STEP` | `25` | One progress item each time the print crosses another step: 25, 50, 75. Set `10` for nine. |
 
-Each named stage lands once per print, whatever order the printer reports it in. Every report, item or not, is kept in the site NATS stream and shown on the line's wire (`npm run wire`). The row carries a handful of milestones; the stream keeps the full record.
+Each named stage lands once per print, whatever order the printer reports it in. Every report, item or not, is kept in the site NATS stream and shown on the fleet's wire (`npm run wire`). The row carries a handful of milestones; the stream keeps the full record.
+
+A row can name its own items instead, with a watch's `take` in its metadata: `metadata: { ...facets, watch: { take: Machines.lifecycleTake(10) } }` gives that print a progress item every 10 percent, and the settings no longer apply to it. The printer's twin reads the same events through watches of its own, a row per state the printer is in ([README](../README.md#3-watch-the-twin)).
 
 The latest progress also lands on the row's metadata as `progress` (percent, minutes left, layer), so a list of print rows can show and filter where each print stands.
 
@@ -126,6 +128,6 @@ The same accumulator works above the printer, too. A person's row that collects 
 2. **Items:** report `started`, and `progress` with a `percent` or a named `stage`, as the job moves. Report alarms with a raise and a clear.
 3. **Resolve:** report an `arrived` event for each unit when it exists at the machine.
 4. **End early:** report `withdrawn` when a job ends without its units.
-5. **Tune:** turn on `MACHINE_LIFECYCLE` and choose a `MACHINE_PROGRESS_STEP`.
+5. **Tune:** turn on `MACHINE_LIFECYCLE` and choose a `MACHINE_PROGRESS_STEP` for every handoff, or give a row its own `metadata.watch`.
 
 The form for the same row, "Receive units", resolves it the way a person would. [codec.md](codec.md) reads the codec beside that form.
