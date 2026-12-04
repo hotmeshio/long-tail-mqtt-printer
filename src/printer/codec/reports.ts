@@ -11,6 +11,7 @@
  *   stg_cur names a stage (heating, ...)    →   job progress, stage         item stage:<unit>:<stage>
  *   gcode_state RUNNING or PAUSE, at first  →   job started                 item started:<unit>
  *   mc_percent changes                      →   job progress, percent       items at 25, 50, 75
+ *     with layer_num, bed_temper and nozzle_temper as detail.layer, detail.bedC and detail.nozzleC
  *   gcode_state FINISH                      →   job arrived, job finished   resolved: received
  *   gcode_state FAILED                      →   job withdrawn               resolved: withdrawn
  *   back to IDLE before FINISH              →   job withdrawn               resolved: withdrawn
@@ -57,6 +58,9 @@ function stableId(...parts: string[]): string {
   const h = createHash('sha1').update(parts.join('|')).digest('hex');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
+
+/** What a progress event's `detail` carries, by dot path: a watch may read these and no others. */
+export const PROGRESS_DETAIL = ['detail.layer', 'detail.layers', 'detail.bedC', 'detail.nozzleC'] as const;
 
 /** Reads one printer's reports into line events. */
 export function reportReader(root: string) {
@@ -157,7 +161,10 @@ export function reportReader(root: string) {
       const minutes = s.report.mc_remaining_time;
       out.push(jobEvent(ident, current, JOB_EVENT.PROGRESS, {
         percent, ...(typeof minutes === 'number' ? { remainingSec: minutes * 60 } : {}),
-        detail: { layer: s.report.layer_num ?? null, layers: s.report.total_layer_num ?? null },
+        detail: {
+          layer: s.report.layer_num ?? null, layers: s.report.total_layer_num ?? null,
+          bedC: s.report.bed_temper ?? null, nozzleC: s.report.nozzle_temper ?? null,
+        },
       }));
     }
     return out;

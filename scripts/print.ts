@@ -25,7 +25,7 @@ import { basename } from 'path';
 
 import { Machines } from '@hotmeshio/long-tail';
 
-import { PRINT_RECIPE, bambuLine, printersFromEnv } from '../src/printer/env';
+import { PRINT_RECIPE, bambuFleet, printersFromEnv } from '../src/printer/env';
 import { PRINT_PART_WORKFLOW, type PrintPartInput } from '../src/workflows/print-part';
 
 const env = process.env;
@@ -117,10 +117,10 @@ async function main(): Promise<void> {
   const [file = BOAT, stationArg] = process.argv.slice(2);
   if (!existsSync(file)) throw new Error(`${file} is missing; usage: npm run print -- [path/to/part.gcode.3mf] [station]`);
   const printers = printersFromEnv();
-  const line = bambuLine(printers);
-  const station = stationArg || line.machines[0].machineId;
+  const fleet = bambuFleet(printers);
+  const station = stationArg || fleet.machines[0].machineId;
   const printer = printers.find((p) => p.station === station);
-  if (!printer || !line.machines.some((m) => m.machineId === station)) throw new Error(`${station} is not an enabled printer in .env`);
+  if (!printer || !fleet.machines.some((m) => m.machineId === station)) throw new Error(`${station} is not an enabled printer in .env`);
 
   // 1. The workflow, with the file it pushes onto the printer
   const { LT_USERNAME: username, LT_PASSWORD: password } = env;
@@ -128,12 +128,12 @@ async function main(): Promise<void> {
   token = (await api('POST', '/auth/login', { username, password })).token;
   const printKey = `P${Date.now().toString(36)}`;
   const input: PrintPartInput = {
-    siteId: line.siteId,
-    lineId: line.lineId,
+    siteId: fleet.siteId,
+    fleetId: fleet.fleetId,
     printer: station,
-    printerRole: Machines.machineRole(Machines.machineById(line, station)),
-    unloadRole: Machines.exitRole(line),
-    servicingRole: Machines.operatorRole(line),
+    printerRole: Machines.machineRole(Machines.machineById(fleet, station)),
+    unloadRole: Machines.exitRole(fleet),
+    servicingRole: Machines.operatorRole(fleet),
     printKey,
     source: file,
     recipe: { ...PRINT_RECIPE },

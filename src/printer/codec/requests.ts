@@ -89,6 +89,5 @@ function printing(printer: PrinterState, jobId: unknown): boolean {
 export function encodeRequest(root: string, ident: MachineIdent, command: MachineCommand, printer: PrinterState): WireMessage[] {
   const body = REQUESTS[command.op]?.(command, printer);
   if (!body) return [];
-  const serial = ident.address ?? ident.machineId;
-  return [{ topic: `${root}/${ident.siteId}/${ident.lineId}/${serial}/${BAMBU_CHANNEL.REQUEST}`, payload: JSON.stringify(body) }];
+  return [{ topic: Machines.machineTopic(root, ident, BAMBU_CHANNEL.REQUEST), payload: JSON.stringify(body) }];
 }

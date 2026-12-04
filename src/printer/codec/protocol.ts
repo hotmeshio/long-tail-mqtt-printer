@@ -9,11 +9,11 @@
  *   device/<serial>/request   commands in   (`print.project_file`, `print.pause`, `pushing.pushall`, ...)
  *   device/<serial>/report    reports out   (`print.push_status`, and each command's acknowledgement)
  *
- * The site broker bridges both under `{root}/{site}/{line}/<serial>/`, and adds
+ * The site broker bridges both under `{root}/{site}/{fleet}/<serial>/`, and adds
  * `.../bridge` (1 or 0): whether the printer is reachable.
  */
 
-/** The channels under each printer's level of the line's topics. */
+/** The channels under each printer's level of the fleet's topics. */
 export const BAMBU_CHANNEL = { REPORT: 'report', REQUEST: 'request', BRIDGE: 'bridge' } as const;
 
 /** What the bridge publishes on `.../bridge` while the printer is reachable. */
@@ -102,6 +102,9 @@ export interface PrinterReport {
   mc_remaining_time?: number;
   layer_num?: number;
   total_layer_num?: number;
+  /** Degrees Celsius, as measured. */
+  bed_temper?: number;
+  nozzle_temper?: number;
   /** The name the print runs under: `<jobId>~<unitId>` for a print Long Tail sent. */
   subtask_name?: string;
   /** 0, or an error code such as 134184977 (07FF-8011, out of filament). */

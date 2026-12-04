@@ -1,5 +1,5 @@
 /**
- * The codec: how a line of Bambu printers speaks to Long Tail.
+ * The codec: how a fleet of Bambu printers speaks to Long Tail.
  *
  * A role's form is the translation between an escalation and a person. This
  * is the translation between an escalation and a printer, and it is just as
@@ -15,10 +15,10 @@
  * commands, and turns the events back into claims, items and resolutions.
  */
 
-import { Machines, type LineDef, type MachineIdent } from '@hotmeshio/long-tail';
+import { Machines, type FleetDef } from '@hotmeshio/long-tail';
 
 import { BAMBU_CHANNEL, BRIDGE_UP } from './protocol';
-import { reportReader } from './reports';
+import { PROGRESS_DETAIL, reportReader } from './reports';
 import { encodeRequest } from './requests';
 import { PrinterStates } from './state';
 
@@ -26,31 +26,31 @@ export { BAMBU_CHANNEL } from './protocol';
 export { PRINT_ERROR_ALARM } from './reports';
 
 type Inspection = Machines.Inspection;
-type LineCodec = Machines.LineCodec;
+type FleetCodec = Machines.FleetCodec;
 
 /** How many recent messages the codec remembers, so a redelivered message decodes to the same events. */
 const SEEN_LIMIT = 500;
 
 export interface BambuCodecOptions {
   root: string;
-  line: LineDef;
+  fleet: FleetDef;
 }
 
-export function bambuCodec({ root, line }: BambuCodecOptions): LineCodec {
+export function bambuCodec({ root, fleet }: BambuCodecOptions): FleetCodec {
   const rootLevels = root.split('/').length;
-  const stations = new Map(line.machines.map((m) => [m.address ?? m.machineId, m.machineId]));
+  const stations = new Map(fleet.machines.map((m) => [m.address ?? m.machineId, m.machineId]));
   const printers = new PrinterStates();
   const reports = reportReader(root);
   const seen = new Map<string, Inspection[]>();
 
-  /** `{root}/{site}/{line}/{serial}/{channel}`: which printer, and which of its channels. */
+  /** `{root}/{site}/{fleet}/{serial}/{channel}`: which printer, and which of its channels. */
   function decodeFresh(topic: string, payload: string): Inspection[] {
     const levels = topic.split('/');
     if (levels.length !== rootLevels + 4 || levels.slice(0, rootLevels).join('/') !== root) return [];
-    const [siteId, lineId, serial, channel] = levels.slice(rootLevels);
+    const [siteId, fleetId, serial, channel] = levels.slice(rootLevels);
     const machineId = stations.get(serial);
-    if (!machineId || siteId !== line.siteId || lineId !== line.lineId) return [];
-    const ident: MachineIdent = { siteId, lineId, machineId, address: serial };
+    if (!machineId || siteId !== fleet.siteId || fleetId !== fleet.fleetId) return [];
+    const ident = Machines.identOf(fleet, machineId);
     if (channel === BAMBU_CHANNEL.BRIDGE) return reports.presence(ident, payload.trim() === BRIDGE_UP, payload.trim());
     if (channel === BAMBU_CHANNEL.REPORT) return reports.report(ident, printers.of(serial), payload);
     return [];
@@ -62,8 +62,10 @@ export function bambuCodec({ root, line }: BambuCodecOptions): LineCodec {
     topicFor: (scope, channel) => `${root}/${scope.siteId ?? '+'}/${scope.lineId ?? '+'}/${scope.address ?? '+'}/${channel}`,
     // One print per dispatch: a print row moves one unit.
     unitsPerDispatch: 1,
-    // A printer keeps no retained state on the broker: ask each for a full report on taking the line.
+    // A printer keeps no retained state on the broker: ask each for a full report on taking the fleet.
     snapshotOnStart: true,
+    // The fields a watch may read beyond the line protocol's own.
+    vocabulary: { progress: [...PROGRESS_DETAIL] },
     decode(topic, payload) {
       const key = `${topic}\n${payload}`;
       const known = seen.get(key);
@@ -79,7 +81,7 @@ export function bambuCodec({ root, line }: BambuCodecOptions): LineCodec {
   };
 }
 
-/** For MACHINE_CODEC_MODULE: the codec for a line of Bambu printers. */
-export function createCodec(line: LineDef) {
-  return bambuCodec({ root: process.env.MACHINE_TOPIC_ROOT || Machines.DEFAULT_TOPIC_ROOT, line });
+/** For MACHINE_CODEC_MODULE: the codec for a fleet of Bambu printers. */
+export function createCodec(fleet: FleetDef) {
+  return bambuCodec({ root: process.env.MACHINE_TOPIC_ROOT || Machines.DEFAULT_TOPIC_ROOT, fleet });
 }
