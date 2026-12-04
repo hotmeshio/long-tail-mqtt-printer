@@ -82,7 +82,7 @@ docker compose exec app npm run wire
 00:40:59 IN  job finished U-Pmx3yzpgt (Pmx3yzpgt-p1s-01) ok  →  accumulate released:U-Pmx3yzpgt on row 29f54a49
 ```
 
-Each `OUT` line is a request exactly as the codec wrote it. Each `IN` line is the event the codec read, and what the gateway did with it. The dashboard's **Lines** view shows the same tape live: open `site-1 / printers`.
+Each `OUT` line is a request exactly as the codec wrote it. Each `IN` line is the event the codec read, and what the gateway did with it. The dashboard's **Fleets** page shows the same tape live: open `site-1 · printers`. **Machines** opens the printer's console: its twin's state, its history as escalations, and its definition.
 
 And the printer's own story, by its serial number:
 
