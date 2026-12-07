@@ -1,13 +1,13 @@
 /**
  * The fleet's wire, oldest first: every message the gateway sent the printer
- * and every message it read back, with what it did to which row.
+ * and every message it read back, with what it did to which escalation.
  *
  *   docker compose exec app npm run wire            the last 200 messages
  *   docker compose exec app npm run wire -- 500     more
  *
  * A command shows the request the codec wrote, exactly as it went out. An
  * inbound message shows the event the codec decoded and the gateway's
- * actions on rows. Runs of progress messages that changed nothing fold into
+ * actions on escalations. Runs of progress messages that changed nothing fold into
  * one line.
  *
  * Env: BASE_URL (http://localhost:3000), LT_USERNAME and LT_PASSWORD, and the
@@ -38,7 +38,7 @@ async function api(path: string, token?: string, body?: unknown): Promise<any> {
   return res.json();
 }
 
-const actionText = (a: WireAction) => `${a.verb}${a.itemKey ? ` ${a.itemKey}` : ''}${a.rowId ? ` on row ${a.rowId.slice(0, 8)}` : ''}`;
+const actionText = (a: WireAction) => `${a.verb}${a.itemKey ? ` ${a.itemKey}` : ''}${a.rowId ? ` on ${a.rowId.slice(0, 8)}` : ''}`;
 
 async function main(): Promise<void> {
   const limit = Number(process.argv[2] || 200);

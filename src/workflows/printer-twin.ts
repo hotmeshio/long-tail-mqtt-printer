@@ -29,7 +29,7 @@ type WatchResolution = Machines.WatchResolution;
 type CommandResolution = Machines.CommandResolution;
 
 export interface PrinterTwinInput {
-  /** The printer, as rows address it: `Machines.commandTarget(fleet, station)`. */
+  /** The printer, as escalations address it: `Machines.commandTarget(fleet, station)`. */
   printer: Machines.CommandTarget;
   /** The facet the twin's escalations are found by. */
   serialNumber: string;
@@ -51,12 +51,12 @@ const COMMAND_TIMEOUT = '5m';
 export const twinWorkflowId = (serialNumber: string, link = 0) => (link ? `twin-${serialNumber}-l${link}` : `twin-${serialNumber}`);
 
 /** The escalation for one state: the watch, tagged so the printer's history can be found. */
-export function twinRow(input: PrinterTwinInput, state: PrinterState, orderRef: string | null) {
-  const row = Machines.machineWatch(input.printer, TWIN_WATCH[state], `${input.printer.machineId} ${state}${orderRef ? ` ${orderRef}` : ''}`);
+export function twinWatch(input: PrinterTwinInput, state: PrinterState, orderRef: string | null) {
+  const watch = Machines.machineWatch(input.printer, TWIN_WATCH[state], `${input.printer.machineId} ${state}${orderRef ? ` ${orderRef}` : ''}`);
   return {
-    ...row,
+    ...watch,
     subtype: state,
-    metadata: { ...row.metadata, serialNumber: input.serialNumber, printerState: state, ...(orderRef ? { orderRef } : {}) },
+    metadata: { ...watch.metadata, serialNumber: input.serialNumber, printerState: state, ...(orderRef ? { orderRef } : {}) },
   };
 }
 
@@ -68,9 +68,9 @@ export async function printerTwin(envelope: LTEnvelope): Promise<any> {
   let orderRef = input.orderRef ?? null;
 
   for (let n = 0; n < STATES_PER_LINK; n++) {
-    // 1. Watch: the gateway listens, and resolves this row when the state changes
+    // 1. Watch: the gateway listens, and resolves this watch when the state changes
     const seen = await conditionalAccumulator<WatchItem, WatchResolution>(`twin-${input.serialNumber}-l${link}-${n}`, {
-      ...twinRow(input, state, orderRef),
+      ...twinWatch(input, state, orderRef),
       workflowType: PRINTER_TWIN_WORKFLOW,
       accumulate: {},
       timeout: WATCH_TIMEOUT,

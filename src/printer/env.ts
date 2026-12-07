@@ -17,6 +17,8 @@
 
 import { Machines, type FleetDef, type MachineDef } from '@hotmeshio/long-tail';
 
+type WatchSpec = Machines.WatchSpec;
+
 export interface BambuPrinter {
   station: string;
   serial: string;
@@ -86,5 +88,22 @@ export function bambuFleet(printers: BambuPrinter[], env: Env = process.env): Fl
     fleetId: required(env, 'BAMBU_FLEET_ID'),
     roles: { exit: BAMBU_ROLES.UNLOAD, operator: BAMBU_ROLES.SERVICING },
     machines: enabled.map(printerDef),
+  };
+}
+
+/**
+ * What a print keeps while it runs, as its job's `metadata.watch`: the start,
+ * each progress step and stage, and each alarm raised and cleared, with the
+ * latest percent and time left and the hottest bed and nozzle as running values.
+ */
+export function printWatch(step = 25): Pick<WatchSpec, 'take' | 'aggregate'> {
+  return {
+    take: Machines.lifecycleTake(step),
+    aggregate: {
+      percent: { from: 'progress.percent', reduce: 'latest' },
+      remainingSec: { from: 'progress.remainingSec', reduce: 'latest' },
+      peakBedC: { from: 'progress.detail.bedC', reduce: 'max' },
+      peakNozzleC: { from: 'progress.detail.nozzleC', reduce: 'max' },
+    },
   };
 }

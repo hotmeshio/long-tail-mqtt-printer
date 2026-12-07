@@ -2,7 +2,7 @@
 #
 #   printer ⇄ machine-broker (Mosquitto, bridged to the printer's own broker)
 #           → site-nats (JetStream keeps every report)
-#           → app (Long Tail: the gateway reads the reports, resolves rows,
+#           → app (Long Tail: the gateway reads the reports, resolves escalations,
 #                  and sends requests back through machine-broker)
 #
 # With COMPOSE_PROFILES=sim (the default in .env.example) a simulated printer
@@ -37,11 +37,6 @@ services:
       <<: *machine-env
       PORT: "3000"
       DATABASE_URL: postgres://postgres:password@postgres:5432/printer
-      # Handoff defaults: each print row gets its stages, start, progress and pauses as items,
-      # unless the row names its own (metadata.watch)
-      MACHINE_LIFECYCLE: "on"
-      # One progress item each time a print crosses another 25 percent
-      MACHINE_PROGRESS_STEP: "25"
       MACHINE_QUIET_MS: "0"
     volumes:
       - ./deploy/site:/etc/site:ro

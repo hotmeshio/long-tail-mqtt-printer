@@ -2,7 +2,7 @@
  * The print file, before and after the print.
  *
  * A Bambu printer prints only files on its own storage, so the bytes are
- * pushed onto it before the print row exists, and cleared once the print is
+ * pushed onto it before the print job exists, and cleared once the print is
  * done. The MQTT exchange in between stays a few hundred bytes of JSON that
  * names the file by path. These run as activities: printPart calls them
  * through proxyActivities, so each is retried on its own and recorded in the
