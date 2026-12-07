@@ -10,8 +10,8 @@
  *
  * protocol.ts holds the printer's own vocabulary, catalog.ts what its error
  * codes mean to a person, and state.ts the one merged report kept per
- * printer. The codec never sees an escalation row, and workflows never see a
- * printer message. The gateway sits between them: it reads rows, sends the
+ * printer. The codec never sees an escalation, and workflows never see a
+ * printer message. The gateway sits between them: it reads escalations, sends the
  * commands, and turns the events back into claims, items and resolutions.
  */
 
@@ -60,7 +60,7 @@ export function bambuCodec({ root, fleet }: BambuCodecOptions): FleetCodec {
     root,
     channels: { events: [BAMBU_CHANNEL.REPORT, BAMBU_CHANNEL.BRIDGE], telemetry: [], commands: [BAMBU_CHANNEL.REQUEST] },
     topicFor: (scope, channel) => `${root}/${scope.siteId ?? '+'}/${scope.lineId ?? '+'}/${scope.address ?? '+'}/${channel}`,
-    // One print per dispatch: a print row moves one unit.
+    // One print per dispatch: a print job moves one unit.
     unitsPerDispatch: 1,
     // A printer keeps no retained state on the broker: ask each for a full report on taking the fleet.
     snapshotOnStart: true,

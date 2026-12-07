@@ -1,5 +1,5 @@
 /**
- * What a printer's error code means, for the person the alarm row reaches.
+ * What a printer's error code means, for the person the alarm reaches.
  * Codes not listed read as the code itself; extend the list from the
  * printer's error reference as codes are met.
  */

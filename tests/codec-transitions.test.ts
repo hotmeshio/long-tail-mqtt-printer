@@ -73,7 +73,7 @@ describe('bambu codec: where one print ends and the next begins', () => {
     expect(reply.body?.body).toMatchObject({ cmdId: 'row-9:command', status: 'accepted' });
   });
 
-  it('trusts the end of a print it sees first, as after a restart, so the print row still resolves', () => {
+  it('trusts the end of a print it sees first, as after a restart, so the print job still resolves', () => {
     const codec = bambuCodec({ root: ROOT, fleet: FLEET });
     expect(jobEvents(report(codec, fullReport({ gcode_state: 'FINISH', mc_percent: 100 })))).toEqual(['arrived:U-0001', 'finished:U-0001']);
   });

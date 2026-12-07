@@ -3,7 +3,7 @@
  *
  * A role's form decides how an escalation reaches a person: which fields they
  * see and must fill in. This table decides how it reaches the printer. The
- * gateway reads the row and sends a generic command; each entry turns one
+ * gateway reads the escalation and sends a generic command; each entry turns one
  * command into the printer's own request.
  *
  *   gateway command      printer request
@@ -14,9 +14,9 @@
  *   snapshot         →   pushing.pushall      report every field
  *
  * A command with no entry has no request: the gateway sends nothing, and a
- * command row asking for it resolves `unsupported`. Every request is a few
+ * command escalation asking for it resolves `unsupported`. Every request is a few
  * hundred bytes of JSON. The print file itself never travels over MQTT: it is
- * pushed onto the printer over FTPS before the print row exists, and the
+ * pushed onto the printer over FTPS before the print job exists, and the
  * request names it by path.
  */
 
@@ -48,7 +48,7 @@ export const REQUESTS: Partial<Record<string, RequestFor>> = {
 
 /**
  * The print request, from the dispatch the gateway built out of the print
- * row: its job, its one unit, and the file the row names. Null when the
+ * job: its id, its one unit, and the file the job names. Null when the
  * dispatch carries no unit or no file.
  */
 function printFile(command: MachineCommand): RequestBody | null {

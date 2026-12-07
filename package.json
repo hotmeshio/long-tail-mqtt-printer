@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@hotmeshio/hotmesh": "^0.33.1",
-    "@hotmeshio/long-tail": "^0.45.1",
+    "@hotmeshio/long-tail": "^0.47.0",
     "mqtt": "^5.16.1"
   },
   "devDependencies": {

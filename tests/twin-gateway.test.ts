@@ -4,12 +4,12 @@ import { FakeLongTail, until, type FakeRow } from '@hotmeshio/long-tail/build/se
 
 import { bambuCodec } from '../src/printer/codec';
 import { bambuFleet, printersFromEnv } from '../src/printer/env';
-import { twinRow, type PrinterTwinInput } from '../src/workflows/printer-twin';
+import { twinWatch, type PrinterTwinInput } from '../src/workflows/printer-twin';
 import { PRINTER_STATE } from '../src/workflows/twin-watch';
 import { SERIAL, SUBTASK, fullReport, partial } from './fixtures/reports';
 
 // The twin's watches, served by the real gateway reading the Bambu codec: a
-// report goes in on the printer's topic, and the watch row is read back.
+// report goes in on the printer's topic, and the watch is read back.
 
 const ENV = {
   BAMBU_SITE_ID: 'site-1', BAMBU_FLEET_ID: 'printers', BAMBU_PRINTERS: 'p1s-01',
@@ -35,7 +35,7 @@ async function startFleet() {
   });
   await gateway.start();
   const report = (msg: Record<string, unknown>) => broker.publish(REPORT, JSON.stringify(msg));
-  const park = (state: Parameters<typeof twinRow>[1], orderRef: string | null = null) => lt.parkRow(twinRow(input, state, orderRef) as any);
+  const park = (state: Parameters<typeof twinWatch>[1], orderRef: string | null = null) => lt.parkRow(twinWatch(input, state, orderRef) as any);
   const ended = async (row: FakeRow) => {
     await until(() => lt.rows.get(row.id)?.status === 'resolved', 3_000);
     return lt.rows.get(row.id)!;
@@ -47,10 +47,10 @@ const keys = (row: FakeRow) => row.items.map((i) => i.itemKey);
 
 describe('the printer twin, served by the gateway', () => {
   it('tags each watch with the serial number, the state and the order', () => {
-    expect(twinRow(input, PRINTER_STATE.PRINTING, 'J1').metadata).toMatchObject({
+    expect(twinWatch(input, PRINTER_STATE.PRINTING, 'J1').metadata).toMatchObject({
       serialNumber: SERIAL, printerState: 'printing', orderRef: 'J1', machineId: 'p1s-01', siteId: 'site-1',
     });
-    expect(twinRow(input, PRINTER_STATE.IDLING, null).metadata).not.toHaveProperty('orderRef');
+    expect(twinWatch(input, PRINTER_STATE.IDLING, null).metadata).not.toHaveProperty('orderRef');
   });
 
   it('wakes from idle when a print starts, with the order it is printing', async () => {

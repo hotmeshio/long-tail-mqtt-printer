@@ -1,5 +1,5 @@
 /**
- * Print one file through Long Tail and watch the rows change.
+ * Print one file through Long Tail and watch its escalations change.
  *
  *   docker compose exec app npm run print -- [path/to/part.gcode.3mf] [station]
  *
@@ -8,9 +8,9 @@
  * which runs in the same container.
  *
  * 1. Start printPart with the file. The workflow pushes the file onto the
- *    printer over FTPS, then parks the print row.
- * 2. Print each change to the run's rows as the verb behind it (created,
- *    claimed, item, resolved) until the workflow ends. The unload row waits
+ *    printer over FTPS, then parks the print job.
+ * 2. Print each change to the run's escalations as the verb behind it (created,
+ *    claimed, item, resolved) until the workflow ends. The unload escalation waits
  *    for a person on the dashboard.
  * 3. Print the workflow's steps: push, print, clear, unload.
  *
@@ -51,7 +51,7 @@ async function api(method: string, path: string, body?: unknown): Promise<any> {
 
 const names = new Map<string, string>();
 
-/** The account that holds a row: the printer's bot account, or a person. */
+/** The account that holds an escalation: the printer's bot account, or a person. */
 async function holderName(userId: string): Promise<string> {
   if (!names.has(userId)) {
     const user = await api('GET', `/users/${userId}`).catch(() => null);
@@ -76,8 +76,8 @@ function resolution(row: Record<string, any>): string {
 }
 
 /**
- * One line per change to a row, named by the verb behind it: created, claimed,
- * an item added, resolved. The same verbs a person performs on the dashboard.
+ * One line per change to an escalation, named by the verb behind it: created, claimed,
+ * an item added, resolved, and the running values its watch kept. The same verbs a person performs on the dashboard.
  */
 async function look(printKey: string, workflowId: string, seen: Map<string, Seen>): Promise<unknown> {
   const facets = encodeURIComponent(JSON.stringify({ orderRef: printKey }));
@@ -94,6 +94,7 @@ async function look(printKey: string, workflowId: string, seen: Map<string, Seen
     if (holder && holder !== before.holder) say(`${id} claimed   by ${holder}`);
     for (const { itemKey } of items) if (!before.items.has(itemKey)) say(`${id} item      ${itemKey}`);
     if (row.status !== before.status) say(`${id} ${row.status.padEnd(9)} ${row.status === 'resolved' ? resolution(row) : ''}`.trimEnd());
+    if (row.status !== before.status && row.metadata?.aggregate) say(`${id} kept      ${JSON.stringify(row.metadata.aggregate)}`);
     seen.set(row.id, { status: row.status, holder, items: new Set(items.map((i: any) => i.itemKey)) });
   }
   const resp = await api('GET', `/workflows/${workflowId}/result`).catch(() => null);
@@ -141,10 +142,10 @@ async function main(): Promise<void> {
   };
   const workflowId = `print-${printKey}`;
   await api('POST', `/workflows/${PRINT_PART_WORKFLOW}/invoke`, { data: input, metadata: { source: 'print-script' }, workflowId });
-  say(`started ${workflowId}: push ${basename(file)} to ${station} over FTPS, then a print row on ${input.printerRole}`);
-  say(`when it finishes, resolve the unload row on ${input.unloadRole} in the dashboard`);
+  say(`started ${workflowId}: push ${basename(file)} to ${station} over FTPS, then a print job on ${input.printerRole}`);
+  say(`when it finishes, resolve the unload escalation on ${input.unloadRole} in the dashboard`);
 
-  // 2. Follow its rows
+  // 2. Follow its escalations
   const result = (await follow(printKey, workflowId)) as { status: string; history: Record<string, unknown>[] };
 
   // 3. Its steps

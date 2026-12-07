@@ -5,7 +5,7 @@
  * workflow workers, and the machine surface. The fleet is the printers and
  * the codec they speak. One replica leads the fleet and runs its gateway,
  * the single listener for every printer in it: it reads each report through
- * the codec and serves the rows workflows park for the printers. Workflows
+ * the codec and serves the escalations workflows park for the printers. Workflows
  * never touch MQTT.
  *
  *   printPart    assigns a print: a handoff the printer resolves

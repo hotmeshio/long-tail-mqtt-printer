@@ -4,13 +4,13 @@
  * A person answers an escalation by submitting a form. A printer answers by
  * reporting its state. This table reads those reports into the line
  * protocol's events, and the gateway turns each event into a claim, an item
- * or the resolution on the print row:
+ * or the resolution on the print job:
  *
- *   printer report                              line event                  on the print row
+ *   printer report                              line event                  on the print job
  *   acknowledgement (sequence_id, result)   →   reply accepted / refused    claimed / dispatch-refused
  *   stg_cur names a stage (heating, ...)    →   job progress, stage         item stage:<unit>:<stage>
  *   gcode_state RUNNING or PAUSE, at first  →   job started                 item started:<unit>
- *   mc_percent changes                      →   job progress, percent       items at 25, 50, 75
+ *   mc_percent changes                      →   job progress, percent       items at each step the watch takes
  *     with layer_num, bed_temper and nozzle_temper as detail.layer, detail.bedC and detail.nozzleC
  *   gcode_state FINISH                      →   job arrived, job finished   resolved: received
  *   gcode_state FAILED                      →   job withdrawn               resolved: withdrawn
@@ -20,7 +20,7 @@
  *
  * Every report names its print in `subtask_name` (`<jobId>~<unitId>`, set by
  * the print request), and every acknowledgement carries the command's
- * `sequence_id`, so each event finds its row without the codec knowing rows.
+ * `sequence_id`, so each event finds its escalation without the codec knowing escalations.
  */
 
 import { createHash } from 'crypto';
